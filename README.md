@@ -154,5 +154,4 @@ its commit SHA in `.github/rust-sdk-revision` in the core release PR.
 
 The NeuG release workflow publishes the Lite C SDK first, tests the crate
 using the same automatic download as users, publishes `neug` to crates.io,
-and verifies the published crate. Its existing `CARGO_REGISTRY_TOKEN` stays
-in `alibaba/neug`.
+and verifies the published crate.
