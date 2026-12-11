@@ -122,11 +122,10 @@ also shows an unreachable destination.
 
 ```sh
 cargo run --locked --example petgraph
-cargo bench --locked --bench petgraph
 ```
 
-See the [benchmark results](benches/README.md) for the comparison between
-NeuG CSR and native petgraph.
+The [benchmark guide](benches/README.md) shows how to run the NeuG CSR and
+native petgraph comparison with `cargo bench --locked --bench petgraph`.
 
 ## Development
 

@@ -1,14 +1,19 @@
 # petgraph algorithm benchmarks
 
-From the Rust SDK checkout, run the Criterion benchmark with Rust 1.85 or
-later and the matching [Lite C SDK](../README.md#use-a-local-sdk).
+Run the comparison from the Rust SDK checkout with the `csr-perf`
+executable from the NeuG CSR development build. Use the native build of
+that executable, which provides `prepare`, `pure-u32`, and `csr` modes.
+The worker needs its CSR-enabled NeuG library at runtime. Cargo also needs
+the matching [Lite C SDK](../README.md#use-a-local-sdk) for the Rust crate.
 
 ```sh
+export NEUG_CSR_BENCHMARK=/path/to/csr-perf
 cargo bench --locked --bench petgraph
-cargo bench --locked --bench petgraph -- dijkstra
 ```
 
-The Criterion target measures the native petgraph cases below.
+The command generates both NeuG fixtures, checks graph sizes and algorithm
+results across both backends, and prints both sets of timings side by side.
+For a one-trial smoke run, use `cargo bench --locked --bench petgraph -- --test`.
 
 ## NeuG CSR vs. native petgraph
 
@@ -27,12 +32,12 @@ result checksums. Graph setup is outside the timed trials.
 
 | Vertices | Edges | Workload | Algorithm | Native petgraph `DiGraph` | NeuG CSR adapter |
 | ---: | ---: | --- | --- | ---: | ---: |
-| 30,000 | 300,000 | Full | BFS | 0.912 | 7.374 |
-| 30,000 | 300,000 | Full | Dijkstra | 5.772 | 33.301 |
-| 30,000 | 300,000 | Full | Kosaraju SCC | 4.700 | 21.394 |
-| 120,000 | 1,200,000 | Full | BFS | 9.567 | 39.671 |
-| 120,000 | 1,200,000 | Full | Dijkstra | 38.325 | 149.715 |
-| 120,000 | 1,200,000 | Full | Kosaraju SCC | 60.569 | 98.755 |
-| 12,000 | 38,558 | Filtered | BFS | 0.159 | 2.707 |
-| 12,000 | 38,558 | Filtered | Dijkstra | 1.123 | 6.409 |
-| 12,000 | 38,558 | Filtered | Kosaraju SCC | 0.631 | 7.770 |
+| 30,000 | 300,000 | Full | BFS | 0.972 | 2.720 |
+| 30,000 | 300,000 | Full | Dijkstra | 6.182 | 29.076 |
+| 30,000 | 300,000 | Full | Kosaraju SCC | 4.737 | 7.026 |
+| 120,000 | 1,200,000 | Full | BFS | 13.076 | 22.075 |
+| 120,000 | 1,200,000 | Full | Dijkstra | 42.535 | 128.505 |
+| 120,000 | 1,200,000 | Full | Kosaraju SCC | 77.263 | 39.827 |
+| 12,000 | 38,558 | Filtered | BFS | 0.199 | 1.315 |
+| 12,000 | 38,558 | Filtered | Dijkstra | 1.189 | 4.999 |
+| 12,000 | 38,558 | Filtered | Kosaraju SCC | 0.577 | 4.022 |

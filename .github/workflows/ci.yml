@@ -42,5 +42,4 @@ jobs:
           cargo "+$RUST_TOOLCHAIN" test --locked -- --test-threads=1
           cargo "+$RUST_TOOLCHAIN" run --locked --example basic
           cargo "+$RUST_TOOLCHAIN" run --locked --example petgraph
-          cargo "+$RUST_TOOLCHAIN" bench --locked --bench petgraph -- --test
           cargo "+$RUST_TOOLCHAIN" package --locked
