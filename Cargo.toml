@@ -28,7 +28,13 @@ tempfile = { version = "3", optional = true }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"], optional = true }
 
 [dev-dependencies]
+criterion = { version = "0.7", default-features = false }
+petgraph = { version = "0.8.3", default-features = false, features = ["std"] }
 tempfile = "3"
+
+[[bench]]
+name = "petgraph"
+harness = false
 
 [package.metadata.docs.rs]
 no-default-features = true

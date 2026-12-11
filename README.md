@@ -113,6 +113,21 @@ fn main() -> Result<()> {
 - `Connection::project_graph` defines a named Cypher projection. Query it
   with `USE NAMESPACE`.
 
+## Use petgraph
+
+The [petgraph example](examples/petgraph.rs) queries places and weighted roads
+from NeuG, loads them into a directed petgraph graph, and uses Dijkstra to find
+the cheapest routes from one place. It includes an isolated place so the output
+also shows an unreachable destination.
+
+```sh
+cargo run --locked --example petgraph
+cargo bench --locked --bench petgraph
+```
+
+See the [petgraph benchmark results](benches/README.md) for the workloads,
+measurement commands, and historical NeuG CSR measurements.
+
 ## Development
 
 Pull request CI checks formatting and types without linking the native library.
