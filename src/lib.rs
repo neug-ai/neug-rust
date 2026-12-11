@@ -1,3 +1,6 @@
+// Copyright 2026 Alibaba Group Holding Limited.
+// SPDX-License-Identifier: Apache-2.0
+
 //! Synchronous Rust bindings for the embedded NeuG graph database.
 //!
 //! The crate links to the prebuilt NeuG Lite C SDK matching its version.

@@ -141,6 +141,8 @@ bindgen ../neug/include/neug/c/neug.h \
   --allowlist-function 'neug_.*' --allowlist-type 'neug_.*' \
   --allowlist-var 'NEUG_.*' --no-prepend-enum-name --with-derive-default \
   --rust-target 1.85 --rust-edition 2024 \
+  --raw-line '// Copyright 2026 Alibaba Group Holding Limited.' \
+  --raw-line '// SPDX-License-Identifier: Apache-2.0' \
   --output src/sys.rs \
   -- -x c --target=aarch64-apple-darwin -ffreestanding
 ```

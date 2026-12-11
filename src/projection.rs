@@ -1,3 +1,6 @@
+// Copyright 2026 Alibaba Group Holding Limited.
+// SPDX-License-Identifier: Apache-2.0
+
 use crate::{Connection, Error, Params, QueryResult, Result};
 
 /// A node label and an optional Cypher predicate using the variable n.

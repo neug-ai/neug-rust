@@ -1,2 +1,5 @@
+NeuG Rust SDK
+Copyright 2026 Alibaba Group Holding Limited.
+
 GraphScope
 Copyright 2020 Alibaba Group Holding Limited.
