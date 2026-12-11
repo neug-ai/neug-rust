@@ -139,7 +139,7 @@ Actions to repeat those checks manually. The core release workflow also tests
 Cargo's automatic download after it uploads the matching Lite SDK.
 
 The [NeuG core repository](https://github.com/alibaba/neug) also tests its
-Lite build against a pinned Rust SDK commit.
+Lite build against the Rust SDK main branch.
 
 To test against an existing Lite build, set `NEUG_BUILD_DIR` to its CMake
 build directory, leave `NEUG_C_API_DIR` unset, and add the directory containing
@@ -166,12 +166,7 @@ bindgen ../neug/include/neug/c/neug.h \
 
 ## Release
 
-Releases are coordinated by [alibaba/neug](https://github.com/alibaba/neug).
-For the next NeuG version, update `Cargo.toml` and `Cargo.lock` to match the
-core repository's `NEUG_VERSION`. Update `.github/ci-sdk.json` to pin the
-matching prebuilt Lite SDK from core CI. After merging the Rust version PR,
-record its commit SHA in `.github/rust-sdk-revision` in the core release PR.
-
-The NeuG release workflow publishes the Lite C SDK first, tests the crate
-using the same automatic download as users, publishes `neug` to crates.io,
-and verifies the published crate.
+The core release workflow invokes [the Rust release workflow](.github/workflows/release.yml)
+after it uploads the matching Lite SDK. The workflow sets the crate version from
+the core release tag, tests Cargo's automatic SDK download, and publishes the
+verified crate to crates.io.
