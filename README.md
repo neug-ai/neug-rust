@@ -115,11 +115,14 @@ fn main() -> Result<()> {
 
 ## Development
 
-CI builds Lite from NeuG core so it can test SDK versions before release.
-To run CI against a particular core revision, launch the workflow with
-`core_ref`. The
-[NeuG core repository](https://github.com/alibaba/neug) also tests its Lite
-build against a pinned Rust SDK commit.
+Pull request CI checks formatting and types without linking the native library.
+After `alibaba/neug` uploads the matching Lite C SDK, its release workflow
+runs the Rust tests using Cargo's automatic download. You can run the same
+tests and package check from this repository by manually running Rust SDK CI
+after the SDK is available.
+
+The [NeuG core repository](https://github.com/alibaba/neug) also tests its
+Lite build against a pinned Rust SDK commit.
 
 To test against an existing Lite build, set `NEUG_BUILD_DIR` to its CMake
 build directory, leave `NEUG_C_API_DIR` unset, and add the directory containing

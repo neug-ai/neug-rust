@@ -5,53 +5,40 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      core_ref:
-        description: NeuG core branch, tag, or commit to build for integration testing
-        type: string
 
 permissions:
   contents: read
 
+env:
+  RUST_TOOLCHAIN: '1.85.0'
+
 jobs:
-  test:
+  check:
+    name: Check Rust without linking
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
-    defaults:
-      run:
-        working-directory: rust-sdk
-    env:
-      RUST_TOOLCHAIN: '1.85.0'
     steps:
       - uses: actions/checkout@v4
         with:
-          path: rust-sdk
           persist-credentials: false
-      - name: Install Rust and check formatting
+      - name: Check formatting and types
+        env:
+          DOCS_RS: '1'
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
           cargo "+$RUST_TOOLCHAIN" fmt --all -- --check
+          cargo "+$RUST_TOOLCHAIN" check --locked --all-targets
+
+  test-published-sdk:
+    name: Test with the published Lite SDK
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    steps:
       - uses: actions/checkout@v4
         with:
-          repository: alibaba/neug
-          ref: ${{ inputs.core_ref || 'main' }}
-          path: neug-core
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Build Lite from the selected core revision
-        working-directory: neug-core
+      - name: Test and package with automatic SDK download
         run: |
-          git submodule update --init --recursive --depth 1 --jobs 2 -- \
-            third_party/parallel-hashmap third_party/glog third_party/yaml-cpp \
-            third_party/protobuf third_party/rapidjson third_party/HowardHinnant/date \
-            third_party/gflags third_party/abseil-cpp
-          python scripts/package_c_api.py build --jobs 2
-          echo "NEUG_BUILD_DIR=$GITHUB_WORKSPACE/neug-core/build" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/neug-core/build/src${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-      - name: Test and package
-        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           cargo "+$RUST_TOOLCHAIN" test --locked -- --test-threads=1
           cargo "+$RUST_TOOLCHAIN" run --locked --example basic
           cargo "+$RUST_TOOLCHAIN" package --locked
