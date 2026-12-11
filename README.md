@@ -115,9 +115,9 @@ fn main() -> Result<()> {
 
 ## Development
 
-CI uses the published SDK when available and builds Lite from NeuG core when
-the matching SDK has not been published yet. To run CI against a particular
-core revision, launch the workflow with `core_ref`. The
+CI builds Lite from NeuG core so it can test SDK versions before release.
+To run CI against a particular core revision, launch the workflow with
+`core_ref`. The
 [NeuG core repository](https://github.com/alibaba/neug) also tests its Lite
 build against a pinned Rust SDK commit.
 
