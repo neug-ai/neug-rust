@@ -1,0 +1,79 @@
+name: Rust SDK CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: NeuG core branch, tag, or commit to build for integration testing
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: rust-sdk
+    env:
+      RUST_TOOLCHAIN: '1.85.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: rust-sdk
+          persist-credentials: false
+      - name: Install Rust and check formatting
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
+          cargo "+$RUST_TOOLCHAIN" fmt --all -- --check
+      - name: Select SDK
+        id: sdk
+        env:
+          CORE_REF: ${{ inputs.core_ref }}
+        run: |
+          if [[ -n "$CORE_REF" ]]; then
+            printf 'core_ref=%s\n' "$CORE_REF" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(cargo "+$RUST_TOOLCHAIN" metadata --format-version 1 --no-deps --locked \
+            | jq -er '.packages[] | select(.name == "neug") | .version')
+          url="https://github.com/alibaba/neug/releases/download/v$version/neug-c-api-$version-lite-linux-x86_64.tar.gz.sha256"
+          status=$(curl --silent --show-error --location --retry 2 --max-time 30 \
+            --output /dev/null --write-out '%{http_code}' "$url")
+          case "$status" in
+            200) ;;
+            404) echo 'core_ref=main' >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Could not check for NeuG Lite SDK v$version (HTTP $status)"; exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+        if: steps.sdk.outputs.core_ref != ''
+        with:
+          repository: alibaba/neug
+          ref: ${{ steps.sdk.outputs.core_ref }}
+          path: neug-core
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: steps.sdk.outputs.core_ref != ''
+        with:
+          python-version: '3.11'
+      - name: Build Lite from the selected core revision
+        if: steps.sdk.outputs.core_ref != ''
+        working-directory: neug-core
+        run: |
+          git submodule update --init --recursive --depth 1 --jobs 2 -- \
+            third_party/parallel-hashmap third_party/glog third_party/yaml-cpp \
+            third_party/protobuf third_party/rapidjson third_party/HowardHinnant/date \
+            third_party/gflags third_party/abseil-cpp
+          python scripts/package_c_api.py build --jobs 2
+          echo "NEUG_BUILD_DIR=$GITHUB_WORKSPACE/neug-core/build" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/neug-core/build/src${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      - name: Test and package
+        run: |
+          cargo "+$RUST_TOOLCHAIN" test --locked -- --test-threads=1
+          cargo "+$RUST_TOOLCHAIN" run --locked --example basic
+          cargo "+$RUST_TOOLCHAIN" package --locked

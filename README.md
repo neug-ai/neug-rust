@@ -65,11 +65,11 @@ $env:PATH = "$env:NEUG_C_API_DIR\bin;$env:PATH"
 
 To use the published crate in an application, run `cargo add neug`.
 In a repository checkout, run the
-[transaction example](https://github.com/alibaba/neug/blob/main/tools/rust_bind/neug/examples/basic.rs)
+[transaction example](examples/basic.rs)
 from the root.
 
 ```sh
-cargo run --manifest-path tools/rust_bind/Cargo.toml --example basic
+cargo run --locked --example basic
 ```
 
 ```rust
@@ -115,33 +115,41 @@ fn main() -> Result<()> {
 
 ## Development
 
-The Lite CI builds and tests the engine, then links the Rust tests to the same
-CMake build. To test against an existing Lite build, set `NEUG_BUILD_DIR` to
-its current build directory, leave `NEUG_C_API_DIR` unset, and add the directory
-containing its shared library to the runtime library search path.
+CI uses the published SDK when available and builds Lite from NeuG core when
+the matching SDK has not been published yet. To run CI against a particular
+core revision, launch the workflow with `core_ref`. The
+[NeuG core repository](https://github.com/alibaba/neug) also tests its Lite
+build against a pinned Rust SDK commit.
+
+To test against an existing Lite build, set `NEUG_BUILD_DIR` to its CMake
+build directory, leave `NEUG_C_API_DIR` unset, and add the directory containing
+its shared library to the runtime library search path.
 
 ```sh
-cargo test --manifest-path tools/rust_bind/Cargo.toml -- --test-threads=1
+cargo test --locked -- --test-threads=1
 ```
 
 The crate includes private, pregenerated FFI declarations. To regenerate
-them, use bindgen-cli 0.72.1, libclang and rustfmt.
+them, check out NeuG core next to this repository and use bindgen-cli 0.72.1,
+libclang, and rustfmt.
 
 ```sh
-bindgen include/neug/c/neug.h \
+bindgen ../neug/include/neug/c/neug.h \
   --allowlist-function 'neug_.*' --allowlist-type 'neug_.*' \
   --allowlist-var 'NEUG_.*' --no-prepend-enum-name --with-derive-default \
   --rust-target 1.85 --rust-edition 2024 \
-  --output tools/rust_bind/neug/src/sys.rs \
+  --output src/sys.rs \
   -- -x c --target=aarch64-apple-darwin -ffreestanding
 ```
 
 ## Release
 
-The repository's version bump script updates the crate version alongside
-NeuG. After publishing the C SDK assets, the release workflow runs the Rust
-tests and checks the package using the same automatic download as crate
-users before publishing `neug` to crates.io. Release verification then checks
-the published version in the public index and verifies the downloaded crate
-against its registry checksum. Configure the
-`CARGO_REGISTRY_TOKEN` GitHub Actions secret in `alibaba/neug` for the upload.
+Releases are coordinated by [alibaba/neug](https://github.com/alibaba/neug).
+For the next NeuG version, update `Cargo.toml` and `Cargo.lock` to match the
+core repository's `NEUG_VERSION`. After merging the Rust version PR, record
+its commit SHA in `.github/rust-sdk-revision` in the core release PR.
+
+The NeuG release workflow publishes the Lite C SDK first, tests the crate
+using the same automatic download as users, publishes `neug` to crates.io,
+and verifies the published crate. Its existing `CARGO_REGISTRY_TOKEN` stays
+in `alibaba/neug`.
