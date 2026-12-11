@@ -28,16 +28,38 @@ jobs:
           cargo "+$RUST_TOOLCHAIN" fmt --all -- --check
           cargo "+$RUST_TOOLCHAIN" check --locked --lib --examples --benches
 
-  test-published-sdk:
-    name: Test with the published Lite SDK
-    if: github.event_name == 'workflow_dispatch'
+  test-native:
+    name: Test Rust with the pinned Lite SDK
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test and package with automatic SDK download
+      - name: Download and verify the pinned Lite C SDK
+        id: sdk
         run: |
+          pin=.github/ci-sdk.json
+          version=$(jq -er '.version' "$pin")
+          core=$(jq -er '.coreCommit' "$pin")
+          snapshot=$(jq -er '.snapshotCommit' "$pin")
+          checksum=$(jq -er '.sha256' "$pin")
+          sdk="neug-c-api-$version-lite-linux-x86_64"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://raw.githubusercontent.com/neug-ai/neug-nodejs/$snapshot/$sdk.tar.gz" \
+            --output "$sdk.tar.gz"
+          printf '%s  %s\n' "$checksum" "$sdk.tar.gz" | sha256sum --check -
+          tar -xzf "$sdk.tar.gz"
+          jq -e --arg version "$version" --arg core "$core" \
+            '.version == $version and .source_commit == $core and
+             .platform == "linux-x86_64" and .variant == "lite" and .c_api_version == 1' \
+            "$sdk/manifest.json"
+          echo "directory=$RUNNER_TEMP/$sdk" >> "$GITHUB_OUTPUT"
+      - name: Test and package with the prebuilt SDK
+        env:
+          NEUG_C_API_DIR: ${{ steps.sdk.outputs.directory }}
+        run: |
+          export LD_LIBRARY_PATH="$NEUG_C_API_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           cargo "+$RUST_TOOLCHAIN" test --locked -- --test-threads=1
           cargo "+$RUST_TOOLCHAIN" run --locked --example basic
