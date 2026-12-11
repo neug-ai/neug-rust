@@ -1,0 +1,46 @@
+name: Rust SDK CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: '1.85.0'
+
+jobs:
+  check:
+    name: Check Rust without linking
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check formatting and types
+        env:
+          DOCS_RS: '1'
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
+          cargo "+$RUST_TOOLCHAIN" fmt --all -- --check
+          cargo "+$RUST_TOOLCHAIN" check --locked --lib --examples --benches
+
+  test-published-sdk:
+    name: Test with the published Lite SDK
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and package with automatic SDK download
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          cargo "+$RUST_TOOLCHAIN" test --locked -- --test-threads=1
+          cargo "+$RUST_TOOLCHAIN" run --locked --example basic
+          cargo "+$RUST_TOOLCHAIN" run --locked --example petgraph
+          cargo "+$RUST_TOOLCHAIN" bench --locked --bench petgraph -- --test
+          cargo "+$RUST_TOOLCHAIN" package --locked
