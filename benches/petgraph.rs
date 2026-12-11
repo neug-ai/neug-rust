@@ -19,7 +19,7 @@ fn mix(mut x: u64) -> u64 {
 }
 
 fn fixture(nodes: usize, filtered: bool) -> DiGraph<(), f64> {
-    // Reuse the historical CSR benchmark's deterministic graph and filter.
+    // Use the same deterministic graph and filter as the NeuG CSR comparison.
     let step = if filtered { 10 } else { 1 };
     let mut graph = DiGraph::with_capacity(nodes / step, nodes * EDGES_PER_NODE / step);
     for _ in 0..nodes / step {

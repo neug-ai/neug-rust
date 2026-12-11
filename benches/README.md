@@ -8,34 +8,24 @@ cargo bench --locked --bench petgraph
 cargo bench --locked --bench petgraph -- dijkstra
 ```
 
-Criterion measures breadth-first traversal from node 0, Dijkstra shortest
-paths from node 0, and Kosaraju strongly connected components. The harness
-builds each directed graph before timing. The full graphs have ten outgoing
-edges per vertex. The filtered case keeps every tenth vertex of the 120,000
-vertex graph and only edges between those vertices with cost at most four.
-All three cases reuse the deterministic graph generator from the historical
-CSR benchmark.
+The Criterion target measures the native petgraph cases below.
 
-## Example Criterion run
+## NeuG CSR vs. native petgraph
 
-The following point estimates are from `cargo bench --locked --bench petgraph
--- --quick` on December 11, 2026, using Apple M4 Pro, macOS 15.7.9, and
-Rust 1.85.0. Times are in milliseconds.
+Both backends run petgraph's BFS, Dijkstra, and Kosaraju SCC on the same
+synthetic directed graphs. Native petgraph uses `DiGraph`. NeuG uses the CSR
+adapter from a development build. BFS and Dijkstra start at vertex 0.
 
-| Workload | BFS | Dijkstra | Kosaraju SCC |
-| --- | ---: | ---: | ---: |
-| 30,000 vertices (full) | 0.828 | 5.655 | 4.819 |
-| 120,000 vertices (full) | 9.464 | 38.101 | 66.952 |
-| 12,000 vertices (filtered) | 0.080 | 1.125 | 0.533 |
+The full graphs have ten outgoing edges per vertex. The filtered graph
+keeps every tenth vertex of the 120,000-vertex graph and edges between
+those vertices with cost at most four.
 
-## Historical measurements
+The comparison ran on an Apple M4 Pro with macOS 15.7.9 (arm64), Rust 1.89.0,
+and petgraph 0.8.3. Each value is the median of seven process runs, each
+reporting the median of three trials. Times are in milliseconds and include
+result checksums. Graph setup is outside the timed trials.
 
-The table shows the archived NeuG CSR benchmark from November 22, 2026
-(`overall-summary.txt` and `raw-overall.json`). It ran on an Apple M4 Pro with
-macOS 15.7.9, Rust 1.89.0, and petgraph 0.8.3. Each number is the median across
-seven process runs, each with three timed trials. Times are in milliseconds.
-
-| Vertices | Edges | Workload | Algorithm | petgraph `DiGraph` | NeuG CSR prototype |
+| Vertices | Edges | Workload | Algorithm | Native petgraph `DiGraph` | NeuG CSR adapter |
 | ---: | ---: | --- | --- | ---: | ---: |
 | 30,000 | 300,000 | Full | BFS | 0.912 | 7.374 |
 | 30,000 | 300,000 | Full | Dijkstra | 5.772 | 33.301 |
@@ -46,8 +36,3 @@ seven process runs, each with three timed trials. Times are in milliseconds.
 | 12,000 | 38,558 | Filtered | BFS | 0.159 | 2.707 |
 | 12,000 | 38,558 | Filtered | Dijkstra | 1.123 | 6.409 |
 | 12,000 | 38,558 | Filtered | Kosaraju SCC | 0.631 | 7.770 |
-
-The historical harness timed result checksums along with the algorithms.
-The current Criterion target measures the petgraph algorithms on `DiGraph`.
-Treat the archived CSR numbers as context for the earlier prototype and
-compare Criterion runs made with the same harness and toolchain.

@@ -125,8 +125,8 @@ cargo run --locked --example petgraph
 cargo bench --locked --bench petgraph
 ```
 
-See the [petgraph benchmark results](benches/README.md) for the workloads,
-measurement commands, and historical NeuG CSR measurements.
+See the [benchmark results](benches/README.md) for the comparison between
+NeuG CSR and native petgraph.
 
 ## Development
 
