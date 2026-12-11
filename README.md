@@ -22,8 +22,11 @@ Download the archive and matching SHA-256 file from the
 Verify the checksum and extract the archive. Set `NEUG_C_API_DIR` to the
 extracted directory containing `manifest.json`, `include` and `lib`. A local
 SDK takes precedence over the automatic download.
-For an unreleased repository checkout, use a current Lite build as described
-under Development.
+
+The published v0.4.0 Lite SDK predates C API functions required by this
+checkout. For Linux x86-64, use the [CI SDK snapshot](https://github.com/neug-ai/neug-nodejs/tree/ci-sdk)
+from a later core commit. For other targets or unreleased versions, use a
+compatible Lite build as described under Development.
 
 | Rust target | SDK archive suffix | Runtime library |
 | --- | --- | --- |
@@ -129,11 +132,11 @@ native petgraph comparison with `cargo bench --locked --bench petgraph`.
 
 ## Development
 
-Pull request CI checks formatting and types without linking the native library.
-After `alibaba/neug` uploads the matching Lite C SDK, its release workflow
-runs the Rust tests using Cargo's automatic download. You can run the same
-tests and package check from this repository by manually running Rust SDK CI
-after the SDK is available.
+Pull requests and pushes to `main` check formatting and types. They also run
+the integration tests, examples, and `cargo package` against the
+[pinned Linux x86-64 Lite SDK](.github/ci-sdk.json). Run Rust SDK CI from
+Actions to repeat those checks manually. The core release workflow also tests
+Cargo's automatic download after it uploads the matching Lite SDK.
 
 The [NeuG core repository](https://github.com/alibaba/neug) also tests its
 Lite build against a pinned Rust SDK commit.
@@ -165,8 +168,9 @@ bindgen ../neug/include/neug/c/neug.h \
 
 Releases are coordinated by [alibaba/neug](https://github.com/alibaba/neug).
 For the next NeuG version, update `Cargo.toml` and `Cargo.lock` to match the
-core repository's `NEUG_VERSION`. After merging the Rust version PR, record
-its commit SHA in `.github/rust-sdk-revision` in the core release PR.
+core repository's `NEUG_VERSION`. Update `.github/ci-sdk.json` to pin the
+matching prebuilt Lite SDK from core CI. After merging the Rust version PR,
+record its commit SHA in `.github/rust-sdk-revision` in the core release PR.
 
 The NeuG release workflow publishes the Lite C SDK first, tests the crate
 using the same automatic download as users, publishes `neug` to crates.io,
