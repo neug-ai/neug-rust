@@ -43,7 +43,4 @@ jobs:
       - name: Publish the verified crate
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.registry_token }}
-        run: |
-          set -euo pipefail
-          test -n "$CARGO_REGISTRY_TOKEN"
-          cargo "+$RUST_TOOLCHAIN" publish --registry crates-io --allow-dirty --locked --no-verify
+        run: python3 scripts/publish_release.py "$RELEASE_TAG" --toolchain "$RUST_TOOLCHAIN"

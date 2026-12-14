@@ -7,7 +7,7 @@ license = "Apache-2.0"
 description = "Safe Rust bindings for the NeuG embedded graph database"
 repository = "https://github.com/neug-ai/neug-rust"
 readme = "README.md"
-exclude = ["/.github/"]
+exclude = ["/.github/", "/scripts/"]
 links = "neug"
 publish = ["crates-io"]
 
