@@ -169,4 +169,5 @@ bindgen ../neug/include/neug/c/neug.h \
 The core release workflow invokes [the Rust release workflow](.github/workflows/release.yml)
 after it uploads the matching Lite SDK. The workflow sets the crate version from
 the core release tag, tests Cargo's automatic SDK download, and publishes the
-verified crate to crates.io.
+verified crate to crates.io. A retry checks the published archive's SHA-256
+against the locally verified crate before treating the version as published.
