@@ -13,11 +13,15 @@ use std::{
 
 #[cfg(feature = "petgraph")]
 mod adapter;
+#[cfg(neug_reusable_rows)]
+mod rows;
 
 /// A view borrowed from [`Connection::read_graph`]. Node IDs match Cypher `id(n)`.
 /// Neither the graph nor its cursors can leave the callback or cross threads.
 pub struct GraphView {
     raw: *const sys::neug_graph_view,
+    #[cfg(neug_reusable_rows)]
+    rows: std::cell::RefCell<rows::Directory>,
     #[cfg(feature = "petgraph")]
     traversal_error: std::cell::RefCell<Option<Error>>,
 }
@@ -45,6 +49,8 @@ where
     let outcome = panic::catch_unwind(AssertUnwindSafe(move || -> Result<T> {
         let view = GraphView {
             raw,
+            #[cfg(neug_reusable_rows)]
+            rows: Default::default(),
             #[cfg(feature = "petgraph")]
             traversal_error: Default::default(),
         };
@@ -271,9 +277,29 @@ impl GraphView {
     }
 
     /// Read adjacent IDs directly from native CSR spans, including duplicates.
-    #[inline]
+    /// On supporting SDKs, repeated reads reuse complete row descriptors in
+    /// this callback. The page tables and descriptors share an 8 MiB limit.
+    #[inline(always)]
     pub fn try_neighbors(&self, node: i64, direction: Direction) -> Result<Neighbors<'_>> {
+        #[cfg(neug_reusable_rows)]
+        if let Some(span) = self.rows.borrow().get(node, direction) {
+            return Ok(Neighbors {
+                row: None,
+                span,
+                index: 0,
+            });
+        }
+        self.open_neighbors(node, direction)
+    }
+
+    fn open_neighbors(&self, node: i64, direction: Direction) -> Result<Neighbors<'_>> {
         let (row, span) = self.row(node, direction)?;
+        #[cfg(neug_reusable_rows)]
+        if row.is_none() {
+            self.rows
+                .borrow_mut()
+                .insert(node, direction, span.neighbors);
+        }
         Ok(Neighbors {
             row,
             span: span.neighbors,
@@ -422,21 +448,21 @@ impl Iterator for Edges<'_> {
 impl Iterator for Neighbors<'_> {
     type Item = Result<i64>;
 
-    #[inline]
+    #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         if self.index == self.span.count {
-            let row = self.row.as_mut()?;
+            // Pass only a local cursor to C. Keeping the iterator itself
+            // unaliased lets the span loop stay in registers.
+            let mut row = self.row.take()?;
             // SAFETY: the cursor and returned span borrow the same live view.
             let next = ffi::output(|out, error| unsafe {
                 sys::neug_graph_neighbors_next_span(row.cursor.as_mut_ptr(), out, error)
             });
             self.span = match next {
                 Ok(span) if span.count != 0 => span,
-                other => {
-                    self.row = None;
-                    return other.err().map(Err);
-                }
+                other => return other.err().map(Err),
             };
+            self.row = Some(row);
             self.index = 0;
         }
         // SAFETY: the C contract guarantees four readable bytes at each stride

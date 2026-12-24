@@ -159,6 +159,12 @@ let distances = conn.read_graph("roads", Some("cost"), |graph| {
   cursor. `neug_graph_nodes_next_range` batches consecutive visible IDs
   within one label. Both capabilities are detected from the SDK header at
   build time. The Rust API and callback lifetime stay the same.
+- When the SDK defines `NEUG_GRAPH_REUSABLE_ROWS`, neighbor iterators
+  remember complete rows by node ID and direction for one callback. The
+  first access still checks visibility. A sparse directory stores pointers,
+  counts and layout information on demand, with an 8 MiB budget for pages
+  and page tables. Edge records remain in NeuG. Partial rows and misses
+  after the budget is exhausted continue through the native API.
 - With a header and library providing `neug_graph_edges_next_span`, the
   crate reads inline numeric weights directly from the same visible CSR
   runs. Detached properties are resolved individually. Older graph-read

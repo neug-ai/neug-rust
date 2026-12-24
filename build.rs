@@ -73,6 +73,7 @@ impl SdkTarget {
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(neug_edge_spans)");
     println!("cargo::rustc-check-cfg=cfg(neug_fast_rows)");
+    println!("cargo::rustc-check-cfg=cfg(neug_reusable_rows)");
     println!("cargo::rustc-check-cfg=cfg(neug_node_ranges)");
     println!("cargo::rerun-if-env-changed=DOCS_RS");
     println!("cargo::rerun-if-env-changed=NEUG_C_API_DIR");
@@ -203,6 +204,12 @@ fn validate_header(path: &Path) -> Result<(), Box<dyn Error>> {
         println!("cargo::rustc-cfg=neug_edge_spans");
         if header.contains("neug_graph_open_row(") {
             println!("cargo::rustc-cfg=neug_fast_rows");
+            if header.lines().any(|line| {
+                line.split_whitespace()
+                    .eq(["#define", "NEUG_GRAPH_REUSABLE_ROWS", "1"])
+            }) {
+                println!("cargo::rustc-cfg=neug_reusable_rows");
+            }
         }
     }
     if header.contains("neug_graph_nodes_next_range(") {

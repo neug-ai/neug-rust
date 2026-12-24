@@ -40,16 +40,7 @@ pub struct GraphVisits {
 }
 
 impl GraphVisits {
-    #[inline]
-    fn position(id: i64) -> (usize, usize, u64) {
-        let local = id as u32 as usize;
-        (local >> 16, (local >> 6) & 1023, 1 << (local & 63))
-    }
-}
-
-impl VisitMap<i64> for GraphVisits {
-    #[inline]
-    fn visit(&mut self, id: i64) -> bool {
+    fn insert(&mut self, id: i64) -> bool {
         if self.pages.is_empty() {
             self.prefix = id >> 32;
         }
@@ -60,10 +51,30 @@ impl VisitMap<i64> for GraphVisits {
         if page >= self.pages.len() {
             self.pages.resize_with(page + 1, || None);
         }
-        let bits = &mut self.pages[page].get_or_insert_with(|| Box::new([0; 1024]))[word];
-        let fresh = *bits & mask == 0;
-        *bits |= mask;
-        fresh
+        let bits = self.pages[page].get_or_insert_with(|| Box::new([0; 1024]));
+        bits[word] |= mask;
+        true
+    }
+
+    #[inline]
+    fn position(id: i64) -> (usize, usize, u64) {
+        let local = id as u32 as usize;
+        (local >> 16, (local >> 6) & 1023, 1 << (local & 63))
+    }
+}
+
+impl VisitMap<i64> for GraphVisits {
+    #[inline]
+    fn visit(&mut self, id: i64) -> bool {
+        let (page, word, mask) = Self::position(id);
+        if id >> 32 == self.prefix {
+            if let Some(bits) = self.pages.get_mut(page).and_then(Option::as_mut) {
+                let fresh = bits[word] & mask == 0;
+                bits[word] |= mask;
+                return fresh;
+            }
+        }
+        self.insert(id)
     }
 
     #[inline]
@@ -108,13 +119,14 @@ impl Visitable for GraphView {
 // petgraph cannot return cursor errors. End the iterator and propagate the first
 // error from read_graph, so the caller cannot receive a partial success.
 impl GraphView {
-    #[inline]
+    #[cold]
+    fn record_error(&self, error: crate::Error) {
+        self.traversal_error.borrow_mut().get_or_insert(error);
+    }
+
+    #[inline(always)]
     fn record<T>(&self, result: Result<T>) -> Option<T> {
-        result
-            .map_err(|e| {
-                self.traversal_error.borrow_mut().get_or_insert(e);
-            })
-            .ok()
+        result.map_err(|e| self.record_error(e)).ok()
     }
 
     #[inline]
@@ -134,7 +146,7 @@ pub struct Traverse<'g, I> {
 impl<I: Iterator<Item = Result<T>>, T> Iterator for Traverse<'_, I> {
     type Item = T;
 
-    #[inline]
+    #[inline(always)]
     fn next(&mut self) -> Option<T> {
         self.graph.record(self.iter.as_mut()?.next()?)
     }
@@ -152,7 +164,7 @@ impl<'g> IntoNodeIdentifiers for &'g GraphView {
 impl<'g> IntoNeighbors for &'g GraphView {
     type Neighbors = Traverse<'g, Neighbors<'g>>;
 
-    #[inline]
+    #[inline(always)]
     fn neighbors(self, node: i64) -> Self::Neighbors {
         self.traverse(self.try_neighbors(node, Direction::Outgoing))
     }

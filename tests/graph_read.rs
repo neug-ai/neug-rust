@@ -331,6 +331,40 @@ fn graph_read_requires_an_idle_live_connection() -> Result<()> {
 }
 
 #[test]
+fn repeated_neighbor_rows_are_scoped_to_the_read_and_direction() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    let db = Database::temporary()?;
+    let mut conn = db.connect()?;
+    let [a, b, c, d] = roads(&mut conn)?;
+    conn.read_graph("roads", Some("cost"), |g| {
+        let mut first = g.try_neighbors(b, Incoming)?;
+        assert_eq!(first.next().transpose()?, Some(a));
+        for _ in 0..2 {
+            assert_eq!(
+                g.try_neighbors(b, Outgoing)?.collect::<Result<Vec<_>>>()?,
+                [c]
+            );
+            assert_eq!(
+                g.try_neighbors(b, Incoming)?.collect::<Result<Vec<_>>>()?,
+                [a, a]
+            );
+            assert!(g.try_neighbors(d, Outgoing)?.next().is_none());
+            assert!(g.try_neighbors(i64::MAX, Outgoing).is_err());
+        }
+        assert_eq!(first.collect::<Result<Vec<_>>>()?, [a]);
+        Ok(())
+    })?;
+    conn.execute("MATCH (x:Place {id:40}), (y:Place {id:10}) CREATE (x)-[:ROAD {cost:1}]->(y)")?;
+    conn.read_graph("roads", None, |g| {
+        assert_eq!(
+            g.try_neighbors(d, Outgoing)?.collect::<Result<Vec<_>>>()?,
+            [a]
+        );
+        Ok(())
+    })
+}
+
+#[test]
 fn fresh_read_after_growth_deletion_and_reopen() -> Result<()> {
     let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
