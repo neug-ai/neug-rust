@@ -14,6 +14,8 @@
 mod database;
 mod error;
 mod ffi;
+#[cfg(feature = "graph-read")]
+pub mod graph;
 mod params;
 mod projection;
 mod result;

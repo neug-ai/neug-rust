@@ -1,0 +1,295 @@
+// Copyright 2026 Alibaba Group Holding Limited.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Callback-scoped traversal of a named projection in one native read transaction.
+
+use crate::{Connection, Error, Params, Result, ffi, sys};
+use std::{
+    ffi::c_void,
+    marker::PhantomData,
+    mem::MaybeUninit,
+    panic::{self, AssertUnwindSafe},
+};
+
+#[cfg(feature = "petgraph")]
+mod adapter;
+
+/// A view borrowed from [`Connection::read_graph`]. Node IDs match Cypher `id(n)`.
+/// Neither the graph nor its cursors can leave the callback or cross threads.
+pub struct GraphView {
+    raw: *const sys::neug_graph_view,
+    #[cfg(feature = "petgraph")]
+    traversal_error: std::cell::RefCell<Option<Error>>,
+}
+
+struct Read<F, T> {
+    run: Option<F>,
+    outcome: Option<std::thread::Result<Result<T>>>,
+}
+
+unsafe extern "C" fn invoke<F, T>(
+    raw: *const sys::neug_graph_view,
+    data: *mut c_void,
+    _error: *mut *mut sys::neug_error,
+) -> i32
+where
+    F: FnOnce(&GraphView) -> Result<T>,
+{
+    // SAFETY: read_graph_with lends this exact stack object exclusively to
+    // the synchronous native callback. C never retains either pointer.
+    let read = unsafe { &mut *data.cast::<Read<F, T>>() };
+    let Some(run) = read.run.take() else {
+        return sys::NEUG_ERROR_INTERNAL as i32;
+    };
+    // Unwinding through C is forbidden. Resume only after native cleanup.
+    let outcome = panic::catch_unwind(AssertUnwindSafe(move || -> Result<T> {
+        let view = GraphView {
+            raw,
+            #[cfg(feature = "petgraph")]
+            traversal_error: Default::default(),
+        };
+        let value = run(&view)?;
+        #[cfg(feature = "petgraph")]
+        if let Some(error) = view.traversal_error.into_inner() {
+            return Err(error);
+        }
+        Ok(value)
+    }));
+    let status = match &outcome {
+        Ok(Ok(_)) => sys::NEUG_OK as i32,
+        // The original Rust error stays in outcome. C only needs an abort signal.
+        Ok(Err(_)) => sys::NEUG_ERROR_QUERY as i32,
+        Err(_) => sys::NEUG_ERROR_INTERNAL as i32,
+    };
+    read.outcome = Some(outcome);
+    status
+}
+
+impl Connection<'_> {
+    /// Borrow a named projection on an idle connection. Use `None` for unit
+    /// weights or select a numeric property shared by all projected relations.
+    /// A returned error aborts the read. Panics resume after native cleanup.
+    ///
+    /// ```compile_fail
+    /// # use neug::{Connection, Result};
+    /// fn escape(conn: &mut Connection<'_>) -> Result<neug::graph::Nodes<'static>> {
+    ///     conn.read_graph("roads", None, |graph| graph.try_nodes())
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// # use neug::{Connection, Result};
+    /// fn nested(conn: &mut Connection<'_>) -> Result<()> {
+    ///     conn.read_graph("roads", None, |_| conn.execute("CREATE (:Place {id: 1})"))
+    /// }
+    /// ```
+    pub fn read_graph<T>(
+        &mut self,
+        name: &str,
+        weight: Option<&str>,
+        run: impl FnOnce(&GraphView) -> Result<T>,
+    ) -> Result<T> {
+        self.read_graph_with(name, weight, &Params::new(), run)
+    }
+
+    /// Supply the current values for parameters in the projection predicates.
+    /// Errors from infallible petgraph iterators are returned by this method.
+    pub fn read_graph_with<F, T>(
+        &mut self,
+        name: &str,
+        weight: Option<&str>,
+        params: &Params,
+        run: F,
+    ) -> Result<T>
+    where
+        F: FnOnce(&GraphView) -> Result<T>,
+    {
+        self.require_idle()?;
+        let conn = self.handle()?;
+        crate::projection::validate_namespace(name)?;
+        if weight == Some("") {
+            return Err(Error::InvalidInput("weight property must be nonempty"));
+        }
+        let json = params.to_json(false)?;
+        let mut read = Read::<F, T> {
+            run: Some(run),
+            outcome: None,
+        };
+        // SAFETY: the connection is exclusively borrowed until the synchronous
+        // call returns. The inputs and Read<F, T> outlive that call.
+        let status = ffi::status(|error| unsafe {
+            sys::neug_connection_read_graph(
+                conn.as_ptr(),
+                ffi::input(name.as_bytes()),
+                ffi::input(&json),
+                ffi::input(weight.unwrap_or_default().as_bytes()),
+                Some(invoke::<F, T>),
+                (&mut read as *mut Read<F, T>).cast(),
+                error,
+            )
+        });
+        match read.outcome {
+            Some(Err(payload)) => panic::resume_unwind(payload),
+            Some(Ok(Err(error))) => Err(error),
+            Some(Ok(Ok(value))) => status.map(|()| value),
+            None => status.and(Err(Error::InvalidResult("missing graph callback"))),
+        }
+    }
+}
+
+/// Which adjacency list to traverse.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Direction {
+    Outgoing,
+    Incoming,
+}
+
+/// A visible relationship in its original direction. Parallel edges are distinct.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct GraphEdge {
+    pub source: i64,
+    pub target: i64,
+    pub relationship_type: u32,
+    pub weight: f64,
+}
+
+/// A cursor over visible node IDs, including isolated nodes.
+pub struct Nodes<'g> {
+    cursor: Option<sys::neug_node_cursor>,
+    graph: PhantomData<&'g GraphView>,
+}
+
+// Native cursor bytes can include C++ padding. Only C reads the opaque state.
+struct Row<'g> {
+    cursor: MaybeUninit<sys::neug_edge_cursor>,
+    graph: PhantomData<&'g GraphView>,
+}
+
+/// A cursor that decodes one edge and weight at a time.
+pub struct Edges<'g>(Option<Row<'g>>);
+
+/// A cursor over borrowed runs of visible CSR neighbors, skipping edge weights.
+pub struct Neighbors<'g> {
+    row: Option<Row<'g>>,
+    span: sys::neug_neighbor_span,
+    index: usize,
+}
+
+impl GraphView {
+    /// Iterate projected node IDs across all labels.
+    pub fn try_nodes(&self) -> Result<Nodes<'_>> {
+        // SAFETY: the view is live for the entire borrow.
+        let cursor =
+            ffi::output(|out, error| unsafe { sys::neug_graph_nodes(self.raw, out, error) })?;
+        Ok(Nodes {
+            cursor: Some(cursor),
+            graph: PhantomData,
+        })
+    }
+
+    fn row(&self, node: i64, direction: Direction) -> Result<Row<'_>> {
+        let direction = match direction {
+            Direction::Outgoing => sys::NEUG_OUTGOING,
+            Direction::Incoming => sys::NEUG_INCOMING,
+        };
+        let mut cursor = MaybeUninit::uninit();
+        // SAFETY: C initializes the opaque cursor and validates node membership.
+        ffi::status(|error| unsafe {
+            sys::neug_graph_edges(self.raw, node, direction as u8, cursor.as_mut_ptr(), error)
+        })?;
+        Ok(Row {
+            cursor,
+            graph: PhantomData,
+        })
+    }
+
+    /// Read edges with their numeric weights. A NULL weight is an error.
+    pub fn try_edges(&self, node: i64, direction: Direction) -> Result<Edges<'_>> {
+        Ok(Edges(Some(self.row(node, direction)?)))
+    }
+
+    /// Read adjacent IDs directly from native CSR spans, including duplicates.
+    pub fn try_neighbors(&self, node: i64, direction: Direction) -> Result<Neighbors<'_>> {
+        Ok(Neighbors {
+            row: Some(self.row(node, direction)?),
+            span: Default::default(),
+            index: 0,
+        })
+    }
+}
+
+impl Iterator for Nodes<'_> {
+    type Item = Result<i64>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let cursor = self.cursor.as_mut()?;
+        let mut present = 0;
+        // SAFETY: cursor borrows the live view and is advanced exclusively.
+        let result = ffi::output(|out, error| unsafe {
+            sys::neug_graph_nodes_next(cursor, out, &mut present, error)
+        });
+        if present == 0 || result.is_err() {
+            self.cursor = None;
+        }
+        result.map(|id| (present != 0).then_some(id)).transpose()
+    }
+}
+
+impl Iterator for Edges<'_> {
+    type Item = Result<GraphEdge>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let row = self.0.as_mut()?;
+        let mut present = 0;
+        // SAFETY: only C accesses the opaque cursor initialized by graph_edges.
+        let result = ffi::output(|out, error| unsafe {
+            sys::neug_graph_edges_next(row.cursor.as_mut_ptr(), out, &mut present, error)
+        });
+        if present == 0 || result.is_err() {
+            self.0 = None;
+        }
+        result
+            .map(|edge| {
+                (present != 0).then_some(GraphEdge {
+                    source: edge.source,
+                    target: edge.target,
+                    relationship_type: edge.relationship_type,
+                    weight: edge.weight,
+                })
+            })
+            .transpose()
+    }
+}
+
+impl Iterator for Neighbors<'_> {
+    type Item = Result<i64>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.index == self.span.count {
+            let row = self.row.as_mut()?;
+            // SAFETY: the cursor and returned span borrow the same live view.
+            let next = ffi::output(|out, error| unsafe {
+                sys::neug_graph_neighbors_next_span(row.cursor.as_mut_ptr(), out, error)
+            });
+            self.span = match next {
+                Ok(span) if span.count != 0 => span,
+                other => {
+                    self.row = None;
+                    return other.err().map(Err);
+                }
+            };
+            self.index = 0;
+        }
+        // SAFETY: the C contract guarantees four readable bytes at each stride
+        // below count. Padding and other CSR fields are never read or borrowed.
+        let local = unsafe {
+            self.span
+                .data
+                .add(self.index * self.span.stride)
+                .cast::<u32>()
+                .read_unaligned()
+        };
+        self.index += 1;
+        Some(Ok((self.span.id_prefix | u64::from(local)) as i64))
+    }
+}

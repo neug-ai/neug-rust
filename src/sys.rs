@@ -74,6 +74,11 @@ pub struct neug_string {
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct neug_graph_view {
+    _unused: [u8; 0],
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct neug_string_view {
     pub data: *const ::std::os::raw::c_char,
     pub size: usize,
@@ -273,6 +278,165 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn neug_connection_destroy(
         connection: *mut *mut neug_connection,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+pub type neug_graph_read_callback = ::std::option::Option<
+    unsafe extern "C" fn(
+        graph: *const neug_graph_view,
+        user_data: *mut ::std::os::raw::c_void,
+        out_error: *mut *mut neug_error,
+    ) -> i32,
+>;
+unsafe extern "C" {
+    pub fn neug_connection_read_graph(
+        connection: *mut neug_connection,
+        projection: neug_string_view,
+        parameters_json: neug_string_view,
+        weight_property: neug_string_view,
+        callback: neug_graph_read_callback,
+        user_data: *mut ::std::os::raw::c_void,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct neug_node_cursor {
+    pub _graph: *const neug_graph_view,
+    pub _label: usize,
+    pub _next: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of neug_node_cursor"][::std::mem::size_of::<neug_node_cursor>() - 24usize];
+    ["Alignment of neug_node_cursor"][::std::mem::align_of::<neug_node_cursor>() - 8usize];
+    ["Offset of field: neug_node_cursor::_graph"]
+        [::std::mem::offset_of!(neug_node_cursor, _graph) - 0usize];
+    ["Offset of field: neug_node_cursor::_label"]
+        [::std::mem::offset_of!(neug_node_cursor, _label) - 8usize];
+    ["Offset of field: neug_node_cursor::_next"]
+        [::std::mem::offset_of!(neug_node_cursor, _next) - 16usize];
+};
+impl Default for neug_node_cursor {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct neug_edge_cursor {
+    pub _state: [::std::os::raw::c_uchar; 64usize],
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of neug_edge_cursor"][::std::mem::size_of::<neug_edge_cursor>() - 64usize];
+    ["Alignment of neug_edge_cursor"][::std::mem::align_of::<neug_edge_cursor>() - 1usize];
+    ["Offset of field: neug_edge_cursor::_state"]
+        [::std::mem::offset_of!(neug_edge_cursor, _state) - 0usize];
+};
+impl Default for neug_edge_cursor {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+pub const NEUG_OUTGOING: _bindgen_ty_4 = 0;
+pub const NEUG_INCOMING: _bindgen_ty_4 = 1;
+pub type _bindgen_ty_4 = ::std::os::raw::c_uint;
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct neug_graph_edge {
+    pub source: i64,
+    pub target: i64,
+    pub relationship_type: u32,
+    pub weight: f64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of neug_graph_edge"][::std::mem::size_of::<neug_graph_edge>() - 32usize];
+    ["Alignment of neug_graph_edge"][::std::mem::align_of::<neug_graph_edge>() - 8usize];
+    ["Offset of field: neug_graph_edge::source"]
+        [::std::mem::offset_of!(neug_graph_edge, source) - 0usize];
+    ["Offset of field: neug_graph_edge::target"]
+        [::std::mem::offset_of!(neug_graph_edge, target) - 8usize];
+    ["Offset of field: neug_graph_edge::relationship_type"]
+        [::std::mem::offset_of!(neug_graph_edge, relationship_type) - 16usize];
+    ["Offset of field: neug_graph_edge::weight"]
+        [::std::mem::offset_of!(neug_graph_edge, weight) - 24usize];
+};
+unsafe extern "C" {
+    pub fn neug_graph_nodes(
+        graph: *const neug_graph_view,
+        out_cursor: *mut neug_node_cursor,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_graph_nodes_next(
+        cursor: *mut neug_node_cursor,
+        out_node: *mut i64,
+        has_value: *mut u8,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_graph_edges(
+        graph: *const neug_graph_view,
+        node: i64,
+        direction: u8,
+        out_cursor: *mut neug_edge_cursor,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_graph_edges_next(
+        cursor: *mut neug_edge_cursor,
+        out_edge: *mut neug_graph_edge,
+        has_value: *mut u8,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct neug_neighbor_span {
+    pub data: *const ::std::os::raw::c_uchar,
+    pub count: usize,
+    pub stride: usize,
+    pub id_prefix: u64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of neug_neighbor_span"][::std::mem::size_of::<neug_neighbor_span>() - 32usize];
+    ["Alignment of neug_neighbor_span"][::std::mem::align_of::<neug_neighbor_span>() - 8usize];
+    ["Offset of field: neug_neighbor_span::data"]
+        [::std::mem::offset_of!(neug_neighbor_span, data) - 0usize];
+    ["Offset of field: neug_neighbor_span::count"]
+        [::std::mem::offset_of!(neug_neighbor_span, count) - 8usize];
+    ["Offset of field: neug_neighbor_span::stride"]
+        [::std::mem::offset_of!(neug_neighbor_span, stride) - 16usize];
+    ["Offset of field: neug_neighbor_span::id_prefix"]
+        [::std::mem::offset_of!(neug_neighbor_span, id_prefix) - 24usize];
+};
+impl Default for neug_neighbor_span {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+unsafe extern "C" {
+    pub fn neug_graph_neighbors_next_span(
+        cursor: *mut neug_edge_cursor,
+        out_span: *mut neug_neighbor_span,
         out_error: *mut *mut neug_error,
     ) -> neug_status;
 }

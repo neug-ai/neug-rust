@@ -31,7 +31,8 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
           cargo "+$RUST_TOOLCHAIN" fmt --all -- --check
-          cargo "+$RUST_TOOLCHAIN" check --locked --lib --examples --benches
+          cargo "+$RUST_TOOLCHAIN" check --locked --no-default-features --features graph-read --test graph_read
+          cargo "+$RUST_TOOLCHAIN" check --locked --all-features --lib --examples --benches --test graph_read
 
   test-native:
     name: Test Rust with the pinned Lite SDK

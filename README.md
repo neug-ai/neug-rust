@@ -118,6 +118,49 @@ fn main() -> Result<()> {
 
 ## Use petgraph
 
+### Traverse a projection in place
+
+The optional `petgraph` feature enables `graph-read` and implements petgraph
+0.8 traversal traits on `&GraphView`. It requires the C API introduced in
+[NeuG #1329](https://github.com/alibaba/neug/pull/1329). The published
+v0.4.1 SDK predates these symbols. For development, point `NEUG_BUILD_DIR`
+at a current Lite build and add its `src` directory to the runtime library
+search path. Leave `NEUG_C_API_DIR` unset when using a build tree.
+
+```sh
+cargo run --locked --no-default-features --features petgraph --example projected_petgraph
+cargo test --locked --no-default-features --features petgraph -- --test-threads=1
+```
+
+The [projection example](examples/projected_petgraph.rs) runs BFS and
+Dijkstra in one synchronous read transaction. Use Cypher `id(n)` for the
+start node. IDs can be sparse and include the label. The projection in
+this example excludes negative costs because Dijkstra requires nonnegative weights.
+
+```rust
+use petgraph::{algo::dijkstra, visit::EdgeRef};
+
+let distances = conn.read_graph("roads", Some("cost"), |graph| {
+    Ok(dijkstra(graph, start, None, |edge| *edge.weight()))
+})?;
+```
+
+- BFS reads visible neighbor IDs directly from borrowed CSR spans. Weighted
+  traversal decodes one edge at a time as an owned value with an `f64`
+  weight. Pass `None` for unit weights. Neither path builds a second graph.
+- Use `read_graph_with(name, weight, &params, callback)` for parameterized
+  projections. Supply the values for each read. The `graph-read` feature
+  alone provides fallible `try_nodes`, `try_neighbors` and `try_edges`
+  iterators with incoming and outgoing traversal.
+- Views and cursors stay on the callback thread. Only owned results can
+  escape. A petgraph iterator stops on a native error and the enclosing read
+  returns that error. Check the read result before using algorithm output.
+- The callback occupies an idle connection for its duration. Embedded
+  read-write databases allow one connection. Finish the read before writing.
+  A subsequent read sees committed changes.
+
+### Build an owned graph
+
 The [petgraph example](examples/petgraph.rs) queries places and weighted roads
 from NeuG, loads them into a directed petgraph graph, and uses Dijkstra to find
 the cheapest routes from one place. It includes an isolated place so the output
@@ -132,9 +175,10 @@ native petgraph comparison with `cargo bench --locked --bench petgraph`.
 
 ## Development
 
-Pull requests and pushes to `main` check formatting and types. They also run
+Pull requests and pushes to `main` type-check all features. They also run
 the integration tests, examples, and `cargo package` against the
-[pinned Linux x86-64 Lite SDK](.github/ci-sdk.json). Run Rust SDK CI from
+[pinned Linux x86-64 Lite SDK](.github/ci-sdk.json) with default features.
+Run Rust SDK CI from
 Actions to repeat those checks manually. The core release workflow also tests
 Cargo's automatic download after it uploads the matching Lite SDK.
 

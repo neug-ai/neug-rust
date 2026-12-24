@@ -195,5 +195,16 @@ fn validate_header(path: &Path) -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
+    if cfg!(feature = "graph-read")
+        && (!header.contains("neug_connection_read_graph(")
+            || !header.contains("neug_graph_neighbors_next_span("))
+    {
+        return Err(format!(
+            "The graph-read feature requires a Lite SDK with projected graph cursors (NeuG #1329). \
+             Set NEUG_BUILD_DIR or NEUG_C_API_DIR to a compatible local build. Checked {}.",
+            path.display()
+        )
+        .into());
+    }
     Ok(())
 }
