@@ -3,7 +3,6 @@
 
 use super::Native;
 use petgraph::{Direction, visit::*};
-use std::collections::VecDeque;
 
 // petgraph 0.8 Csr only supplies outgoing neighbors. For Kosaraju we
 // construct a second, transposed Csr and report its setup cost separately.
@@ -45,37 +44,18 @@ impl IntoNeighborsDirected for &Both<'_> {
     }
 }
 
-pub fn bfs<G: IntoNeighbors + Visitable>(g: G, start: G::NodeId) -> Vec<G::NodeId> {
+pub fn bfs<G: IntoNeighbors + Visitable>(g: G, start: G::NodeId) -> usize {
     let mut visit = Bfs::new(g, start);
-    std::iter::from_fn(|| visit.next(g)).collect()
-}
-
-pub fn dfs<G: IntoNeighbors + Visitable>(g: G, start: G::NodeId) -> Vec<G::NodeId> {
-    let mut visit = Dfs::new(g, start);
-    std::iter::from_fn(|| visit.next(g)).collect()
-}
-
-// Same dense marks on both sides, possible only because this fixture has
-// one label, known node bounds and a predictable selection.
-pub fn dense_bfs<G: IntoNeighbors>(
-    g: G,
-    start: G::NodeId,
-    n: usize,
-    index: impl Fn(G::NodeId) -> usize,
-) -> Vec<G::NodeId> {
-    let mut seen = vec![false; n];
-    let mut order = Vec::new();
-    let mut q = VecDeque::from([start]);
-    seen[index(start)] = true;
-    while let Some(u) = q.pop_front() {
-        order.push(u);
-        for v in g.neighbors(u) {
-            if !std::mem::replace(&mut seen[index(v)], true) {
-                q.push_back(v);
-            }
-        }
+    let mut count = 0;
+    while visit.next(g).is_some() {
+        count += 1;
     }
-    order
+    count
+}
+
+pub fn dfs<G: IntoNeighbors + Visitable>(g: G, start: G::NodeId) -> usize {
+    let mut visit = Dfs::new(g, start);
+    std::iter::from_fn(|| visit.next(g)).count()
 }
 
 // Sparse push kernel, not petgraph's dense page_rank implementation.

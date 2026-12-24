@@ -131,11 +131,11 @@ by [NeuG #1333](https://github.com/alibaba/neug/pull/1333). Rebuild the
 crate against the matching headers to enable them.
 
 ```sh
-cargo run --locked --no-default-features --features petgraph --example projected_petgraph
+cargo run --locked --no-default-features --features petgraph --example petgraph
 cargo test --locked --no-default-features --features petgraph -- --test-threads=1
 ```
 
-The [projection example](examples/projected_petgraph.rs) runs BFS and
+The [projection example](examples/petgraph.rs) runs BFS and
 Dijkstra in one synchronous read transaction. Use Cypher `id(n)` for the
 start node. IDs can be sparse and include the label. The projection in
 this example excludes negative costs because Dijkstra requires nonnegative weights.
@@ -165,8 +165,6 @@ let distances = conn.read_graph("roads", Some("cost"), |graph| {
   SDKs automatically use the scalar edge cursor at build time. Always run
   with the library matching the build headers. Each yielded edge owns its
   `f64` weight. Pass `None` for unit weights. No second graph is built.
-  See the [CSR benchmark](benches/README.md#bitmap-visits-and-weighted-spans)
-  for measured traversal and export times.
 - Use `read_graph_with(name, weight, &params, callback)` for parameterized
   projections. Supply the values for each read. The `graph-read` feature
   alone provides fallible `try_nodes`, `try_neighbors` and `try_edges`
@@ -178,24 +176,23 @@ let distances = conn.read_graph("roads", Some("cost"), |graph| {
   read-write databases allow one connection. Finish the read before writing.
   A subsequent read sees committed changes.
 
-### Build an owned graph
+### Benchmark against native petgraph
 
-The [petgraph example](examples/petgraph.rs) queries places and weighted roads
-from NeuG, loads them into a directed petgraph graph, and uses Dijkstra to find
-the cheapest routes from one place. It includes an isolated place so the output
-also shows an unreachable destination.
+Use the graph-read Lite build described above. Both native baselines
+(`Csr` and `DiGraph`) use the same input as NeuG. The NeuG algorithms visit
+the projection directly through `&GraphView`.
 
 ```sh
-cargo run --locked --example petgraph
+cargo bench --locked --no-default-features --features petgraph --bench petgraph
 ```
 
-The [benchmark guide](benches/README.md) shows how to run the NeuG CSR and
-native petgraph comparison with `cargo bench --locked --bench petgraph`.
+The [benchmark guide and local results](benches/README.md) cover six
+algorithms, neighbor and weighted scans, and filtered projections.
 
 ## Development
 
 Pull requests and pushes to `main` type-check all features. They also run
-the integration tests, examples, and `cargo package` against the
+the default integration tests, basic example and `cargo package` against the
 [pinned Linux x86-64 Lite SDK](.github/ci-sdk.json) with default features.
 Run Rust SDK CI from
 Actions to repeat those checks manually. The core release workflow also tests

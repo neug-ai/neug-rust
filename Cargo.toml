@@ -31,20 +31,15 @@ tempfile = { version = "3", optional = true }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"], optional = true }
 
 [dev-dependencies]
-petgraph = { version = "0.8.3", default-features = false, features = ["std"] }
 tempfile = "3"
 
 [[example]]
-name = "projected_petgraph"
+name = "petgraph"
 required-features = ["petgraph"]
-
-[[bench]]
-name = "projected_csr"
-required-features = ["petgraph"]
-harness = false
 
 [[bench]]
 name = "petgraph"
+required-features = ["petgraph"]
 harness = false
 
 [package.metadata.docs.rs]

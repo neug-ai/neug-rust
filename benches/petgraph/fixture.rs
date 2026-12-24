@@ -13,7 +13,6 @@ use std::{
 pub struct Fixture {
     pub nodes: u32,
     pub edges: Vec<Edge>,
-    pub removed: usize,
     pub start: u32,
 }
 
@@ -27,7 +26,6 @@ impl Fixture {
     fn new(nodes: u32, mut edges: Vec<Edge>, start: u32) -> Self {
         // Csr requires a unique, increasing list of targets. Give both
         // backends the same minimum-cost edge for each ordered pair.
-        let total = edges.len();
         edges.sort_unstable_by(|a, b| {
             (a.0, a.1)
                 .cmp(&(b.0, b.1))
@@ -36,7 +34,6 @@ impl Fixture {
         edges.dedup_by_key(|e| (e.0, e.1));
         Self {
             nodes,
-            removed: total - edges.len(),
             edges,
             start,
         }
@@ -122,11 +119,12 @@ impl Fixture {
                     "COPY {label} FROM '{path}' (header=true, delim=',')"
                 ))?;
             }
-            let mut projections = vec![("whole", "", ""), ("subset", "n.keep", "r.cost <= 4")];
-            if std::env::var_os("CSR_FILTER_BENCH").is_some() {
-                projections.extend([("vertices", "n.keep", ""), ("links", "", "r.cost <= 4")]);
-            }
-            for (name, node, edge) in projections {
+            for (name, node, edge) in [
+                ("whole", "", ""),
+                ("subset", "n.keep", "r.cost <= 4"),
+                ("vertices", "n.keep", ""),
+                ("links", "", "r.cost <= 4"),
+            ] {
                 c.project_graph(
                     name,
                     &[NodeProjection {
