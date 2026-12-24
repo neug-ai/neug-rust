@@ -440,6 +440,46 @@ unsafe extern "C" {
         out_error: *mut *mut neug_error,
     ) -> neug_status;
 }
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct neug_edge_span {
+    pub neighbors: neug_neighbor_span,
+    pub weights: *const ::std::os::raw::c_uchar,
+    pub constant_weight: f64,
+    pub weight_type: neug_type,
+    pub relationship_type: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of neug_edge_span"][::std::mem::size_of::<neug_edge_span>() - 56usize];
+    ["Alignment of neug_edge_span"][::std::mem::align_of::<neug_edge_span>() - 8usize];
+    ["Offset of field: neug_edge_span::neighbors"]
+        [::std::mem::offset_of!(neug_edge_span, neighbors) - 0usize];
+    ["Offset of field: neug_edge_span::weights"]
+        [::std::mem::offset_of!(neug_edge_span, weights) - 32usize];
+    ["Offset of field: neug_edge_span::constant_weight"]
+        [::std::mem::offset_of!(neug_edge_span, constant_weight) - 40usize];
+    ["Offset of field: neug_edge_span::weight_type"]
+        [::std::mem::offset_of!(neug_edge_span, weight_type) - 48usize];
+    ["Offset of field: neug_edge_span::relationship_type"]
+        [::std::mem::offset_of!(neug_edge_span, relationship_type) - 52usize];
+};
+impl Default for neug_edge_span {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+unsafe extern "C" {
+    pub fn neug_graph_edges_next_span(
+        cursor: *mut neug_edge_cursor,
+        out_span: *mut neug_edge_span,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
 unsafe extern "C" {
     pub fn neug_connection_begin(
         connection: *mut neug_connection,

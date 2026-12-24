@@ -9,6 +9,10 @@ use neug::{
     graph::Direction::{Incoming, Outgoing},
 };
 
+// Independent embedded databases share the native procedure catalog.
+// Keep their lifetimes disjoint even under the default parallel test runner.
+static DATABASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn sorted(mut ids: Vec<i64>) -> Vec<i64> {
     ids.sort_unstable();
     ids
@@ -34,6 +38,7 @@ fn roads(conn: &mut Connection<'_>) -> Result<[i64; 4]> {
 
 #[test]
 fn parameters_split_rows_and_filter_endpoints() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     let db = Database::temporary()?;
     let mut conn = db.connect()?;
     let [a, b, c, d] = roads(&mut conn)?;
@@ -105,6 +110,7 @@ fn parameters_split_rows_and_filter_endpoints() -> Result<()> {
 
 #[test]
 fn multiple_labels_and_neighbor_prefixes() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     let db = Database::temporary()?;
     let mut conn = db.connect()?;
     let [a, _, _, _] = roads(&mut conn)?;
@@ -124,12 +130,117 @@ fn multiple_labels_and_neighbor_prefixes() -> Result<()> {
             g.try_neighbors(city, Incoming)?.next().transpose()?,
             Some(a)
         );
+        let edge = g.try_edges(city, Incoming)?.next().unwrap()?;
+        assert_eq!((edge.source, edge.target, edge.weight), (a, city, 1.0));
+        #[cfg(feature = "petgraph")]
+        {
+            use petgraph::visit::{VisitMap, Visitable};
+            let mut map = g.visit_map();
+            let ids = [
+                a,
+                city,
+                63,
+                64,
+                65535,
+                65536,
+                (1 << 20) + 4,
+                i64::MIN,
+                i64::MAX,
+            ];
+            for id in ids {
+                assert!(!map.is_visited(&id));
+                assert!(map.visit(id));
+                assert!(!map.visit(id));
+                assert!(map.is_visited(&id));
+            }
+            for id in ids {
+                assert!(map.unvisit(id));
+                assert!(!map.unvisit(id));
+                assert!(map.visit(id));
+            }
+            g.reset_map(&mut map);
+            for id in ids.into_iter().rev() {
+                assert!(!map.is_visited(&id));
+                assert!(map.visit(id));
+            }
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn numeric_weights_and_detached_properties() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    let db = Database::temporary()?;
+    let mut conn = db.connect()?;
+    conn.execute("CREATE NODE TABLE N(id INT64, PRIMARY KEY(id))")?;
+    conn.execute("CREATE (:N {id:1}), (:N {id:2})")?;
+    let ids = conn.query("MATCH (n:N) RETURN id(n) ORDER BY n.id")?;
+    let a: i64 = ids.row(0)?.get(0)?;
+    let b: i64 = ids.row(1)?.get(0)?;
+    let mut relations = Vec::new();
+    let mut all_weights = Vec::new();
+    for (i, (ty, value)) in [
+        ("INT32", "-7"),
+        ("UINT32", "4000000000"),
+        ("INT64", "-8000000000"),
+        ("UINT64", "5000000000"),
+        ("FLOAT", "1.25"),
+        ("DOUBLE", "-2.75"),
+        ("DOUBLE, extra INT64", "3.5"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let label = format!("R{i}");
+        relations.push(format!("'[N,{label},N]'"));
+        all_weights.extend([value.parse::<f64>().unwrap(), 1.0]);
+        conn.execute(&format!("CREATE REL TABLE {label}(FROM N TO N, cost {ty})"))?;
+        conn.execute(&format!(
+            "MATCH (a:N {{id:1}}),(b:N {{id:2}}) CREATE (a)-[:{label} {{cost:{value}}}]->(b), (a)-[:{label} {{cost:1}}]->(b)"
+        ))?;
+        conn.execute(&format!(
+            "CALL project_graph('p{i}', ['N'], ['[N,{label},N]'])"
+        ))?;
+        conn.read_graph(&format!("p{i}"), Some("cost"), |g| {
+            let mut expected = [value.parse::<f64>().unwrap(), 1.0];
+            expected.sort_by(f64::total_cmp);
+            for (root, direction) in [(a, Outgoing), (b, Incoming)] {
+                let mut weights = Vec::new();
+                for edge in g.try_edges(root, direction)? {
+                    let edge = edge?;
+                    assert_eq!((edge.source, edge.target), (a, b));
+                    weights.push(edge.weight);
+                }
+                weights.sort_by(f64::total_cmp);
+                assert_eq!(weights, expected);
+            }
+            Ok(())
+        })?;
+    }
+    conn.execute(&format!(
+        "CALL project_graph('mixed', ['N'], [{}])",
+        relations.join(",")
+    ))?;
+    conn.read_graph("mixed", Some("cost"), |g| {
+        let mut weights = Vec::new();
+        let mut kinds = std::collections::HashSet::new();
+        for edge in g.try_edges(a, Outgoing)? {
+            let edge = edge?;
+            kinds.insert(edge.relationship_type);
+            weights.push(edge.weight);
+        }
+        assert_eq!(kinds.len(), relations.len());
+        all_weights.sort_by(f64::total_cmp);
+        weights.sort_by(f64::total_cmp);
+        assert_eq!(weights, all_weights);
         Ok(())
     })
 }
 
 #[test]
 fn callback_cleanup_and_exclusive_connection() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     let db = Database::temporary()?;
     let mut conn = db.connect()?;
     roads(&mut conn)?;
@@ -166,6 +277,7 @@ fn callback_cleanup_and_exclusive_connection() -> Result<()> {
 
 #[test]
 fn graph_read_requires_an_idle_live_connection() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     let db = Database::temporary()?;
     let mut conn = db.connect()?;
     roads(&mut conn)?;
@@ -185,6 +297,7 @@ fn graph_read_requires_an_idle_live_connection() -> Result<()> {
 
 #[test]
 fn fresh_read_after_growth_deletion_and_reopen() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut db = Database::open(dir.path())?;
     {
@@ -225,6 +338,7 @@ fn fresh_read_after_growth_deletion_and_reopen() -> Result<()> {
 #[cfg(feature = "petgraph")]
 #[test]
 fn petgraph_algorithms_and_errors() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     use petgraph::{
         algo::dijkstra,
         visit::{Bfs, EdgeRef, IntoEdgeReferences, IntoNeighborsDirected, IntoNodeIdentifiers},

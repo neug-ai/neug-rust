@@ -7,7 +7,7 @@ use petgraph::{
     Directed,
     visit::{
         Data, EdgeRef, GraphBase, GraphProp, IntoEdgeReferences, IntoEdges, IntoNeighbors,
-        IntoNeighborsDirected, IntoNodeIdentifiers, Visitable,
+        IntoNeighborsDirected, IntoNodeIdentifiers, VisitMap, Visitable,
     },
 };
 use std::collections::HashSet;
@@ -27,16 +27,81 @@ impl Data for GraphView {
     type EdgeWeight = f64;
 }
 
+// Local IDs are u32. Allocate 8 KiB bitmap pages on demand for the first
+// prefix visited. Never size a bitmap by a global ID or scan the graph up
+// front. IDs with a different prefix retain full identity in the sparse set.
+type Page = [u64; 1024];
+
+#[derive(Clone, Debug, Default)]
+pub struct GraphVisits {
+    prefix: i64,
+    pages: Vec<Option<Box<Page>>>,
+    other: HashSet<i64>,
+}
+
+impl GraphVisits {
+    #[inline]
+    fn position(id: i64) -> (usize, usize, u64) {
+        let local = id as u32 as usize;
+        (local >> 16, (local >> 6) & 1023, 1 << (local & 63))
+    }
+}
+
+impl VisitMap<i64> for GraphVisits {
+    #[inline]
+    fn visit(&mut self, id: i64) -> bool {
+        if self.pages.is_empty() {
+            self.prefix = id >> 32;
+        }
+        if id >> 32 != self.prefix {
+            return self.other.insert(id);
+        }
+        let (page, word, mask) = Self::position(id);
+        if page >= self.pages.len() {
+            self.pages.resize_with(page + 1, || None);
+        }
+        let bits = &mut self.pages[page].get_or_insert_with(|| Box::new([0; 1024]))[word];
+        let fresh = *bits & mask == 0;
+        *bits |= mask;
+        fresh
+    }
+
+    #[inline]
+    fn is_visited(&self, &id: &i64) -> bool {
+        if id >> 32 != self.prefix {
+            return self.other.contains(&id);
+        }
+        let (page, word, mask) = Self::position(id);
+        self.pages
+            .get(page)
+            .and_then(Option::as_ref)
+            .is_some_and(|p| p[word] & mask != 0)
+    }
+
+    fn unvisit(&mut self, id: i64) -> bool {
+        if id >> 32 != self.prefix {
+            return self.other.remove(&id);
+        }
+        let (page, word, mask) = Self::position(id);
+        let Some(bits) = self.pages.get_mut(page).and_then(Option::as_mut) else {
+            return false;
+        };
+        let seen = bits[word] & mask != 0;
+        bits[word] &= !mask;
+        seen
+    }
+}
+
 impl Visitable for GraphView {
-    // Encoded multi-label IDs are sparse, even for small projections.
-    type Map = HashSet<i64>;
+    type Map = GraphVisits;
 
     fn visit_map(&self) -> Self::Map {
-        HashSet::new()
+        GraphVisits::default()
     }
 
     fn reset_map(&self, map: &mut Self::Map) {
-        map.clear();
+        map.pages.clear();
+        map.other.clear();
     }
 }
 

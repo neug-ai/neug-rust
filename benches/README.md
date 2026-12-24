@@ -48,7 +48,7 @@ checked outside timing. Use the median of the per-process medians per backend.
   and exporting a weighted forward Csr including the read and construction.
   These timings overlap and should not be added together.
 
-### Sample results
+### Sample results before the visit map and weighted span changes
 
 Apple M4 Pro, macOS 27.3 arm64, Rust 1.89.0, petgraph 0.8.3, NeuG Lite
 Release, five processes with six timed pairs each. Times in ms for 120,000
@@ -69,6 +69,39 @@ nodes and 1,199,863 directed edges, all reachable, warm serial reads.
 In the separate BFS prefix sweep, single-call times were close at 42,000
 expanded nodes (15.83 vs 15.94 ms). The crossover depends on graph shape,
 projection predicates, access order, machine and whether a Csr can be reused.
+
+### Bitmap visits and weighted spans
+
+Repeat the same protocol with the graph-read SDK at `c5205bbd` to exercise
+bitmap visits with scalar weight reads. Rebuild against `069b576f` for both
+optimizations. Match the runtime library to each set of headers. For extra
+BFS samples between 60,000 and 90,000 expanded nodes, run the prefix command
+with `CSR_PREFIX_SWEEP=detail` instead of `1`.
+
+On the same machine and 120,000-node input, the new rounds measured the
+following medians (ms). The Csr column is the control from the final run.
+
+| Workload | Before | Bitmap only | Bitmap + spans | Csr |
+| --- | ---: | ---: | ---: | ---: |
+| BFS | 38.81 | 26.92 | 27.37 | 3.25 |
+| DFS | 37.57 | 20.68 | 20.85 | 4.41 |
+| Dijkstra | 86.45 | 68.76 | 47.18 | 26.92 |
+| Kosaraju SCC | 78.76 | 39.25 | 39.74 | 8.70 |
+| Immediate dominators | 220.40 | 183.25 | 180.97 | 116.79 |
+| Sparse PageRank, 10 iterations | 154.01 | 154.15 | 154.07 | 10.63 |
+| Weighted checksum | 28.05 | 28.34 | 12.54 | 0.40 |
+| Single call, full BFS | 39.71 | 27.22 | 28.12 | 17.44 |
+| Single call, Dijkstra | 85.21 | 69.62 | 49.46 | 41.77 |
+
+The weighted span path also sped up exporting the forward weighted Csr,
+from 31.40 to 14.52 ms. These fixtures use a single inline INT64 property.
+Detached column reads still resolve one weight at a time. Sparse PageRank
+uses neither a visit map nor edge weights and showed little change.
+
+For a single BFS starting at node 0, expanding 72,000 nodes took 16.06 ms
+with a fresh Csr and 16.11 ms directly, with 15 wins per backend over 30
+pairs. At 68,000 nodes the direct path won 21 pairs and at 76,000 it won
+eight. This crossover is specific to this synthetic input and machine.
 
 ## Earlier DiGraph benchmark
 

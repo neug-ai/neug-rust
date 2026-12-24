@@ -145,9 +145,18 @@ let distances = conn.read_graph("roads", Some("cost"), |graph| {
 })?;
 ```
 
-- BFS reads visible neighbor IDs directly from borrowed CSR spans. Weighted
-  traversal decodes one edge at a time as an owned value with an `f64`
-  weight. Pass `None` for unit weights. Neither path builds a second graph.
+- BFS reads visible neighbor IDs directly from borrowed CSR spans. The
+  petgraph visit map allocates bitmap pages lazily for the first ID prefix
+  it visits and uses a hash set for other prefixes. No node scan or ID
+  remapping is needed.
+- With a header and library providing `neug_graph_edges_next_span`, the
+  crate reads inline numeric weights directly from the same visible CSR
+  runs. Detached properties are resolved individually. Older graph-read
+  SDKs automatically use the scalar edge cursor at build time. Always run
+  with the library matching the build headers. Each yielded edge owns its
+  `f64` weight. Pass `None` for unit weights. No second graph is built.
+  See the [CSR benchmark](benches/README.md#bitmap-visits-and-weighted-spans)
+  for measured traversal and export times.
 - Use `read_graph_with(name, weight, &params, callback)` for parameterized
   projections. Supply the values for each read. The `graph-read` feature
   alone provides fallible `try_nodes`, `try_neighbors` and `try_edges`

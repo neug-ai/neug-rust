@@ -71,6 +71,7 @@ impl SdkTarget {
 }
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(neug_edge_spans)");
     println!("cargo::rerun-if-env-changed=DOCS_RS");
     println!("cargo::rerun-if-env-changed=NEUG_C_API_DIR");
     println!("cargo::rerun-if-env-changed=NEUG_BUILD_DIR");
@@ -194,6 +195,10 @@ fn validate_header(path: &Path) -> Result<(), Box<dyn Error>> {
             path.display()
         )
         .into());
+    }
+    // Older graph-read SDKs expose just the scalar weighted cursor.
+    if header.contains("neug_graph_edges_next_span(") {
+        println!("cargo::rustc-cfg=neug_edge_spans");
     }
     if cfg!(feature = "graph-read")
         && (!header.contains("neug_connection_read_graph(")

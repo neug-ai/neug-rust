@@ -207,7 +207,10 @@ fn single_query(
     let src = i64::from(source * step);
     let n = csr.node_count();
     let sweep = env::var_os("CSR_PREFIX_SWEEP").is_some();
-    let limits = if sweep {
+    let limits = if env::var("CSR_PREFIX_SWEEP").as_deref() == Ok("detail") {
+        // Additional samples around the crossover with bitmap visits.
+        vec![64000, 68000, 72000, 76000, 80000, 84000]
+    } else if sweep {
         vec![
             100, 1200, 6000, 12000, 24000, 36000, 42000, 48000, 54000, 60000, 90000, n,
         ]

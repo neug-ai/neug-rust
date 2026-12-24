@@ -165,8 +165,19 @@ struct Row<'g> {
     graph: PhantomData<&'g GraphView>,
 }
 
-/// A cursor that decodes one edge and weight at a time.
+/// A cursor over visible edges and their numeric weights.
+#[cfg(not(neug_edge_spans))]
 pub struct Edges<'g>(Option<Row<'g>>);
+
+/// A cursor over borrowed runs of visible edges and their numeric weights.
+#[cfg(neug_edge_spans)]
+pub struct Edges<'g> {
+    row: Option<Row<'g>>,
+    span: sys::neug_edge_span,
+    index: usize,
+    root: i64,
+    direction: Direction,
+}
 
 /// A cursor over borrowed runs of visible CSR neighbors, skipping edge weights.
 pub struct Neighbors<'g> {
@@ -205,7 +216,18 @@ impl GraphView {
 
     /// Read edges with their numeric weights. A NULL weight is an error.
     pub fn try_edges(&self, node: i64, direction: Direction) -> Result<Edges<'_>> {
-        Ok(Edges(Some(self.row(node, direction)?)))
+        let row = Some(self.row(node, direction)?);
+        #[cfg(not(neug_edge_spans))]
+        let edges = Edges(row);
+        #[cfg(neug_edge_spans)]
+        let edges = Edges {
+            row,
+            span: Default::default(),
+            index: 0,
+            root: node,
+            direction,
+        };
+        Ok(edges)
     }
 
     /// Read adjacent IDs directly from native CSR spans, including duplicates.
@@ -235,6 +257,7 @@ impl Iterator for Nodes<'_> {
     }
 }
 
+#[cfg(not(neug_edge_spans))]
 impl Iterator for Edges<'_> {
     type Item = Result<GraphEdge>;
 
@@ -258,6 +281,69 @@ impl Iterator for Edges<'_> {
                 })
             })
             .transpose()
+    }
+}
+
+#[cfg(neug_edge_spans)]
+impl Iterator for Edges<'_> {
+    type Item = Result<GraphEdge>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let row = self.row.as_mut()?;
+        if self.index == self.span.neighbors.count {
+            // SAFETY: the cursor and span are borrowed from the same live view.
+            let next = ffi::status(|error| unsafe {
+                sys::neug_graph_edges_next_span(row.cursor.as_mut_ptr(), &mut self.span, error)
+            });
+            if next.is_err() || self.span.neighbors.count == 0 {
+                self.row = None;
+                return next.err().map(Err);
+            }
+            self.index = 0;
+        }
+        let span = &self.span;
+        let offset = self.index * span.neighbors.stride;
+        // SAFETY: C guarantees a readable u32 and, for a non-null weights
+        // pointer, exactly the tagged native value at each visible stride.
+        // Do not form references to the underlying row or its padding.
+        let (neighbor, weight) = unsafe {
+            let local = span
+                .neighbors
+                .data
+                .add(offset)
+                .cast::<u32>()
+                .read_unaligned();
+            let weight = if span.weights.is_null() {
+                span.constant_weight
+            } else {
+                let ptr = span.weights.add(offset);
+                match span.weight_type as u32 {
+                    sys::NEUG_TYPE_INT32 => ptr.cast::<i32>().read_unaligned() as f64,
+                    sys::NEUG_TYPE_UINT32 => ptr.cast::<u32>().read_unaligned() as f64,
+                    sys::NEUG_TYPE_INT64 => ptr.cast::<i64>().read_unaligned() as f64,
+                    sys::NEUG_TYPE_UINT64 => ptr.cast::<u64>().read_unaligned() as f64,
+                    sys::NEUG_TYPE_FLOAT => ptr.cast::<f32>().read_unaligned() as f64,
+                    sys::NEUG_TYPE_DOUBLE => ptr.cast::<f64>().read_unaligned(),
+                    _ => {
+                        self.row = None;
+                        return Some(Err(Error::InvalidResult("unexpected edge weight type")));
+                    }
+                }
+            };
+            ((span.neighbors.id_prefix | u64::from(local)) as i64, weight)
+        };
+        self.index += 1;
+        let (source, target) = match self.direction {
+            Direction::Outgoing => (self.root, neighbor),
+            Direction::Incoming => (neighbor, self.root),
+        };
+        Some(Ok(GraphEdge {
+            source,
+            target,
+            relationship_type: span.relationship_type,
+            weight,
+        }))
     }
 }
 
