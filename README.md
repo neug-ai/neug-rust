@@ -126,6 +126,9 @@ The optional `petgraph` feature enables `graph-read` and implements petgraph
 v0.4.1 SDK predates these symbols. For development, point `NEUG_BUILD_DIR`
 at a current Lite build and add its `src` directory to the runtime library
 search path. Leave `NEUG_C_API_DIR` unset when using a build tree.
+The optional weighted span, complete row and node range APIs are provided
+by [NeuG #1333](https://github.com/alibaba/neug/pull/1333). Rebuild the
+crate against the matching headers to enable them.
 
 ```sh
 cargo run --locked --no-default-features --features petgraph --example projected_petgraph

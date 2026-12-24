@@ -158,6 +158,32 @@ using `CSR_FILTER_BENCH=1` on the same projection measured BFS at 4.40 vs
 PageRank was slower in eight of ten process pairs (median 35.15 vs 37.72
 ms). The gains on unfiltered graphs do not generalize to filtered rows.
 
+### Shared vertex predicates on filtered projections
+
+[NeuG #1333](https://github.com/alibaba/neug/pull/1333) subsequently
+unified the vertex predicate cache used by node scans, row roots and
+neighbors. The following measurements keep the Rust executable at
+`83f0f41` and compare two compatible C libraries. Run the filter benchmark
+above with six timed pairs per process. The experiment rotated all six
+orders of the two versions below and a third baseline (Rust `fe5789b`
+with NeuG `86424639`). Times are medians of six process medians in ms
+on the same M4 Pro, using the combined projection.
+
+| Workload | NeuG `0818601d` | NeuG `490895bb` |
+| --- | ---: | ---: |
+| BFS | 4.17 | 3.50 |
+| DFS | 3.55 | 3.07 |
+| Dijkstra | 5.41 | 4.66 |
+| Kosaraju SCC | 8.08 | 6.91 |
+| Immediate dominators | 11.74 | 10.15 |
+| Sparse PageRank, 10 iterations | 33.54 | 28.26 |
+| Single call, full BFS | 5.36 | 5.02 |
+| Single call, Dijkstra | 6.49 | 6.57 |
+
+The cache belongs to a single read. Short requests can pay for mask pages
+without enough reuse to recover their cost. The timing differences are
+specific to this workload and machine.
+
 ## Earlier DiGraph benchmark
 
 Run the comparison from the Rust SDK checkout with the `csr-perf`
