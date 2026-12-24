@@ -103,6 +103,28 @@ with a fresh Csr and 16.11 ms directly, with 15 wins per backend over 30
 pairs. At 68,000 nodes the direct path won 21 pairs and at 76,000 it won
 eight. This crossover is specific to this synthetic input and machine.
 
+### Repeated scans of filtered projections
+
+Set `CSR_FILTER_BENCH=1` and leave `CSR_PREFIX_SWEEP` unset to isolate
+predicate caching. Run with the same Rust executable against both compatible
+graph-read SDKs, changing only the runtime library search path.
+
+```sh
+CSR_FILTER_BENCH=1 CSR_ROUNDS=6 cargo bench --locked --no-default-features --features petgraph --bench projected_csr
+```
+
+The combined and vertex-only cases use the same 120,000-node input. The
+edge-only and unfiltered control use the 30,000-node input with degree ten.
+The vertex predicate retains every tenth node and the edge predicate retains
+costs up to four. Every projection is checked against the expected IDs and
+weighted edges before timing.
+
+`OncePageRank10` starts a fresh graph read for every sample, including the
+first evaluation of all predicates. Its native comparator exports an unweighted
+Csr before running the identical sparse kernel. `PageRank10` reuses the read
+from the other algorithm trials, so repeated scans can hit the cache. The same
+distinction applies to `OnceBFS` vs `BFS` and `OnceDijkstra` vs `Dijkstra`.
+
 ## Earlier DiGraph benchmark
 
 Run the comparison from the Rust SDK checkout with the `csr-perf`

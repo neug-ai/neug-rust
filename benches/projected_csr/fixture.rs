@@ -122,7 +122,11 @@ impl Fixture {
                     "COPY {label} FROM '{path}' (header=true, delim=',')"
                 ))?;
             }
-            for (name, node, edge) in [("whole", "", ""), ("subset", "n.keep", "r.cost <= 4")] {
+            let mut projections = vec![("whole", "", ""), ("subset", "n.keep", "r.cost <= 4")];
+            if std::env::var_os("CSR_FILTER_BENCH").is_some() {
+                projections.extend([("vertices", "n.keep", ""), ("links", "", "r.cost <= 4")]);
+            }
+            for (name, node, edge) in projections {
                 c.project_graph(
                     name,
                     &[NodeProjection {

@@ -217,6 +217,27 @@ fn single_query(
     } else {
         vec![100, n]
     };
+    let materialize = || {
+        conn.borrow_mut()
+            .read_graph(projection, None, |g| {
+                let mut pairs = Vec::with_capacity(csr.edge_count());
+                for u in g.try_nodes()? {
+                    let u = u?;
+                    for v in g.try_neighbors(u, Direction::Outgoing)? {
+                        pairs.push((u as u32 / step, v? as u32 / step));
+                    }
+                }
+                if !pairs.is_sorted() {
+                    pairs.sort_unstable();
+                }
+                let mut graph = Csr::<(), ()>::from_sorted_edges(&pairs).unwrap();
+                while graph.node_count() < n {
+                    graph.add_node(());
+                }
+                Ok(graph)
+            })
+            .unwrap()
+    };
     for limit in limits {
         let name = if sweep {
             format!("prefix-{limit}")
@@ -229,26 +250,7 @@ fn single_query(
             &name,
             runs,
             || {
-                let graph = conn
-                    .borrow_mut()
-                    .read_graph(projection, None, |g| {
-                        let mut pairs = Vec::with_capacity(csr.edge_count());
-                        for u in g.try_nodes()? {
-                            let u = u?;
-                            for v in g.try_neighbors(u, Direction::Outgoing)? {
-                                pairs.push((u as u32 / step, v? as u32 / step));
-                            }
-                        }
-                        if !pairs.is_sorted() {
-                            pairs.sort_unstable();
-                        }
-                        let mut graph = Csr::<(), ()>::from_sorted_edges(&pairs).unwrap();
-                        while graph.node_count() < n {
-                            graph.add_node(());
-                        }
-                        Ok(graph)
-                    })
-                    .unwrap();
+                let graph = materialize();
                 let mut search = petgraph::visit::Bfs::new(&graph, source);
                 std::iter::from_fn(|| search.next(&graph))
                     .take(limit)
@@ -274,6 +276,24 @@ fn single_query(
     }
     if sweep {
         return;
+    }
+    if env::var_os("CSR_FILTER_BENCH").is_some() {
+        pair(
+            "OncePageRank10",
+            runs,
+            || rank(&materialize(), n, |u| u as usize),
+            || {
+                conn.borrow_mut()
+                    .read_graph(projection, None, |g| {
+                        Ok(rank(g, n, |u| u as usize / step as usize))
+                    })
+                    .unwrap()
+            },
+            |a, b| {
+                assert_eq!(a.len(), b.len());
+                assert!(a.iter().zip(b).all(|(u, v)| (u - v).abs() < 1e-12));
+            },
+        );
     }
     pair(
         "OnceDijkstra",
@@ -303,7 +323,7 @@ fn single_query(
     );
 }
 
-fn run(name: &str, fixture: Fixture, filtered: bool, runs: usize) -> Result<()> {
+fn run(name: &str, fixture: Fixture, projection: &str, runs: usize) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (import_ms, import) = timed(|| fixture.import(dir.path()));
     import?;
@@ -320,13 +340,17 @@ fn run(name: &str, fixture: Fixture, filtered: bool, runs: usize) -> Result<()> 
         );
     }
     drop(rows);
-    let step = if filtered { 10 } else { 1 };
-    let projection = if filtered { "subset" } else { "whole" };
+    let step = if matches!(projection, "subset" | "vertices") {
+        10
+    } else {
+        1
+    };
+    let filter_cost = matches!(projection, "subset" | "links");
     let n = (fixture.nodes / step) as usize;
     let edges: Vec<Edge> = fixture
         .edges
         .iter()
-        .filter(|&&(u, v, w)| !filtered || (u % 10 == 0 && v % 10 == 0 && w <= 4.0))
+        .filter(|&&(u, v, w)| u % step == 0 && v % step == 0 && (!filter_cost || w <= 4.0))
         .map(|&(u, v, w)| (u / step, v / step, w))
         .collect();
     let csr = build(&edges, n);
@@ -391,25 +415,36 @@ fn run(name: &str, fixture: Fixture, filtered: bool, runs: usize) -> Result<()> 
 fn main() -> Result<()> {
     neug::init_logging(false)?;
     if !env::args().any(|arg| arg == "--bench") || env::args().any(|arg| arg == "--test") {
-        return run("smoke", Fixture::synthetic(1000, 10), false, 1);
+        return run("smoke", Fixture::synthetic(1000, 10), "whole", 1);
     }
     let runs: usize = env::var("CSR_ROUNDS")
         .unwrap_or_else(|_| "6".into())
         .parse()?;
     assert!(runs > 0);
     if env::var_os("CSR_PREFIX_SWEEP").is_some() {
-        return run("large", Fixture::synthetic(120000, 10), false, runs);
+        return run("large", Fixture::synthetic(120000, 10), "whole", runs);
     }
-    for (name, n, d, filtered) in [
-        ("small", 30000, 10, false),
-        ("large", 120000, 10, false),
-        ("dense", 30000, 40, false),
-        ("filtered", 120000, 10, true),
+    if env::var_os("CSR_FILTER_BENCH").is_some() {
+        for (name, n, projection) in [
+            ("filtered", 120000, "subset"),
+            ("node_only", 120000, "vertices"),
+            ("edge_only", 30000, "links"),
+            ("control", 30000, "whole"),
+        ] {
+            run(name, Fixture::synthetic(n, 10), projection, runs)?;
+        }
+        return Ok(());
+    }
+    for (name, n, d, projection) in [
+        ("small", 30000, 10, "whole"),
+        ("large", 120000, 10, "whole"),
+        ("dense", 30000, 40, "whole"),
+        ("filtered", 120000, 10, "subset"),
     ] {
-        run(name, Fixture::synthetic(n, d), filtered, runs)?;
+        run(name, Fixture::synthetic(n, d), projection, runs)?;
     }
     if let Some(path) = env::var_os("OGBN_MAG_DIR") {
-        run("mag", Fixture::mag(path.as_ref())?, false, runs)?;
+        run("mag", Fixture::mag(path.as_ref())?, "whole", runs)?;
     }
     Ok(())
 }
