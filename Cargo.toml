@@ -39,6 +39,11 @@ name = "projected_petgraph"
 required-features = ["petgraph"]
 
 [[bench]]
+name = "projected_csr"
+required-features = ["petgraph"]
+harness = false
+
+[[bench]]
 name = "petgraph"
 harness = false
 

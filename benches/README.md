@@ -1,5 +1,77 @@
 # petgraph algorithm benchmarks
 
+## Projected reads vs. petgraph Csr
+
+Use a local NeuG Lite build with the public graph read API (tested with
+`alibaba/neug@c5205bbd`). See [local SDK setup](../README.md#use-a-local-sdk)
+for the runtime library path. This benchmark runs entirely in Rust against
+the public C API and does not require the older `csr-perf` executable.
+
+```sh
+export NEUG_BUILD_DIR=/path/to/neug/build
+# Optional fifth case, containing author_writes_paper.csv
+export OGBN_MAG_DIR="$HOME/.neug/datasets/ogbn_mag_small"
+cargo bench --locked --no-default-features --features petgraph --bench projected_csr -- --test
+for i in 1 2 3 4 5; do
+  CSR_ROUNDS=6 cargo bench --locked --no-default-features --features petgraph --bench projected_csr > "run-$i.jsonl"
+  CSR_ROUNDS=6 CSR_PREFIX_SWEEP=1 cargo bench --locked --no-default-features --features petgraph --bench projected_csr > "prefix-$i.jsonl"
+done
+```
+
+Omit `OGBN_MAG_DIR` to run just the synthetic cases. MAG uses the author–paper
+relations in both directions with unit weights, separate author and paper IDs
+and a maximum-degree start node. The synthetic cases use a deterministic mix
+of cycles, local and global edges and start at node zero. Both backends take
+the minimum cost per ordered pair before import because Csr requires unique
+neighbors. The filtered case keeps every tenth node and edges of cost ≤ 4.
+
+Each JSON line reports setup, graph statistics, a pair of timing arrays in
+milliseconds or successful verification. Each pair has one untimed warmup,
+then alternates execution order. Graph contents and algorithm outputs are
+checked outside timing. Use the median of the per-process medians per backend.
+
+- **Algorithms** reuse a built `Csr<(), f64>` or one active `GraphView`.
+  Kosaraju uses an additional transposed Csr for incoming edges. PageRank
+  uses the same sparse push kernel on both sides for ten iterations including
+  degree initialization. The other five algorithms use petgraph directly.
+- **Diagnostics** include BFS with identical dense marks and queue, a neighbor
+  checksum and a weighted edge checksum. Normal petgraph traversal uses each
+  backend's own visit map and node ID type.
+- **Single calls** (`Once*` and `prefix-*`) start with an open read-only DB.
+  The Csr path reads the full projection, builds and drops a fresh forward
+  Csr on each call. BFS uses unweighted neighbor spans. Dijkstra reads costs.
+  Direct traversal opens and closes one graph read. Both paths know the graph
+  sizes and use a single label with checked, predictable ID layout. Arbitrary
+  labels and parallel edges may require extra mapping or deduplication.
+- **Setup** includes separate measurements of an empty weighted read,
+  building from sorted triples, constructing the transpose from triples,
+  and exporting a weighted forward Csr including the read and construction.
+  These timings overlap and should not be added together.
+
+### Sample results
+
+Apple M4 Pro, macOS 27.3 arm64, Rust 1.89.0, petgraph 0.8.3, NeuG Lite
+Release, five processes with six timed pairs each. Times in ms for 120,000
+nodes and 1,199,863 directed edges, all reachable, warm serial reads.
+
+| Workload | Csr | GraphView | GraphView / Csr |
+| --- | ---: | ---: | ---: |
+| BFS | 3.05 | 38.81 | 12.71× |
+| DFS | 4.44 | 37.57 | 8.46× |
+| Dijkstra | 27.17 | 86.45 | 3.18× |
+| Kosaraju SCC | 8.78 | 78.76 | 8.97× |
+| Immediate dominators | 114.17 | 220.40 | 1.93× |
+| Sparse PageRank, 10 iterations | 10.47 | 154.01 | 14.71× |
+| Single call, BFS first 100 | 14.11 | 0.129 | 0.009× |
+| Single call, full BFS | 16.98 | 39.71 | 2.34× |
+| Single call, Dijkstra | 58.29 | 85.21 | 1.46× |
+
+In the separate BFS prefix sweep, single-call times were close at 42,000
+expanded nodes (15.83 vs 15.94 ms). The crossover depends on graph shape,
+projection predicates, access order, machine and whether a Csr can be reused.
+
+## Earlier DiGraph benchmark
+
 Run the comparison from the Rust SDK checkout with the `csr-perf`
 executable from the NeuG CSR development build. Use the native build of
 that executable, which provides `prepare`, `pure-u32`, and `csr` modes.
