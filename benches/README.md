@@ -125,6 +125,39 @@ Csr before running the identical sparse kernel. `PageRank10` reuses the read
 from the other algorithm trials, so repeated scans can hit the cache. The same
 distinction applies to `OnceBFS` vs `BFS` and `OnceDijkstra` vs `Dijkstra`.
 
+### Complete rows and node ranges
+
+Compare `fe5789b` with NeuG `86424639` against the updated Rust crate with
+NeuG `0818601d`. Build each executable with its matching SDK. The algorithm
+and fixture code is identical. Alternate version order across five processes
+per version, using six timed pairs per workload as above. These are medians
+in ms for 120,000 nodes and 1,199,863 directed edges on the M4 Pro. The
+native control was measured with each version, including the cost of export
+and construction only in the single-call rows.
+
+| Workload | Earlier view | Earlier Csr | Updated view | Updated Csr | Updated view / Csr |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BFS | 31.81 | 3.62 | 21.24 | 3.49 | 6.08× |
+| DFS | 23.92 | 4.76 | 15.33 | 4.62 | 3.32× |
+| Dijkstra | 61.24 | 30.83 | 47.31 | 30.43 | 1.55× |
+| Kosaraju SCC | 47.10 | 9.48 | 28.22 | 9.58 | 2.95× |
+| Immediate dominators | 218.59 | 153.54 | 186.33 | 148.46 | 1.26× |
+| Sparse PageRank, 10 iterations | 172.42 | 11.32 | 71.01 | 11.57 | 6.13× |
+
+All six algorithms took less time on the unfiltered view in all five pairs
+of processes. The single-call BFS took 0.097 ms for the first 100 nodes
+and 23.23 ms for the full traversal, versus 6.80 ms and 10.74 ms for building
+and traversing a new Csr. Export also benefits from the new row API.
+
+The complete-row path still checks edge and endpoint visibility. Rows with
+edge or adjacent-node predicates use the cursor. In the combined filtered
+case (12,000 nodes and 38,556 edges), median BFS rose from 5.12 to 5.44 ms
+and Dijkstra from 5.94 to 7.60 ms in this run. A second five-process run
+using `CSR_FILTER_BENCH=1` on the same projection measured BFS at 4.40 vs
+3.79 ms and Dijkstra at 5.64 vs 5.59 ms. Across both runs, filtered
+PageRank was slower in eight of ten process pairs (median 35.15 vs 37.72
+ms). The gains on unfiltered graphs do not generalize to filtered rows.
+
 ## Earlier DiGraph benchmark
 
 Run the comparison from the Rust SDK checkout with the `csr-perf`

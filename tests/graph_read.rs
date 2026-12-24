@@ -169,6 +169,41 @@ fn multiple_labels_and_neighbor_prefixes() -> Result<()> {
 }
 
 #[test]
+fn node_ranges_skip_deletions_and_row_iterators_stay_exhausted() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    let db = Database::temporary()?;
+    let mut conn = db.connect()?;
+    let [a, b, c, isolated] = roads(&mut conn)?;
+    conn.execute("CREATE (:Place {id:50})")?;
+    conn.execute("CREATE (:Place {id:60})")?;
+    conn.execute("MATCH (p:Place {id:50}) DELETE p")?;
+    let last: i64 = conn
+        .query("MATCH (p:Place {id:60}) RETURN id(p)")?
+        .row(0)?
+        .get(0)?;
+    conn.read_graph("roads", Some("cost"), |g| {
+        let mut nodes = g.try_nodes()?;
+        let expected = sorted(vec![a, b, c, isolated, last]);
+        assert_eq!(nodes.next().transpose()?, Some(expected[0]));
+        assert_eq!(nodes.by_ref().collect::<Result<Vec<_>>>()?, expected[1..]);
+        assert!(nodes.next().is_none());
+        let mut edges = g.try_edges(a, Outgoing)?;
+        let mut ids = g.try_neighbors(a, Outgoing)?;
+        for _ in 0..3 {
+            let edge = edges.next().unwrap()?;
+            assert_eq!(ids.next().transpose()?, Some(edge.target));
+        }
+        for _ in 0..2 {
+            assert!(edges.next().is_none());
+            assert!(ids.next().is_none());
+        }
+        assert!(g.try_edges(last, Incoming)?.next().is_none());
+        assert!(g.try_neighbors(last, Outgoing)?.next().is_none());
+        Ok(())
+    })
+}
+
+#[test]
 fn numeric_weights_and_detached_properties() -> Result<()> {
     let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     let db = Database::temporary()?;

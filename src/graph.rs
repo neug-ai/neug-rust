@@ -156,6 +156,10 @@ pub struct GraphEdge {
 /// A cursor over visible node IDs, including isolated nodes.
 pub struct Nodes<'g> {
     cursor: Option<sys::neug_node_cursor>,
+    #[cfg(neug_node_ranges)]
+    next_id: i64,
+    #[cfg(neug_node_ranges)]
+    remaining: usize,
     graph: PhantomData<&'g GraphView>,
 }
 
@@ -188,41 +192,77 @@ pub struct Neighbors<'g> {
 
 impl GraphView {
     /// Iterate projected node IDs across all labels.
+    #[inline]
     pub fn try_nodes(&self) -> Result<Nodes<'_>> {
         // SAFETY: the view is live for the entire borrow.
         let cursor =
             ffi::output(|out, error| unsafe { sys::neug_graph_nodes(self.raw, out, error) })?;
         Ok(Nodes {
             cursor: Some(cursor),
+            #[cfg(neug_node_ranges)]
+            next_id: 0,
+            #[cfg(neug_node_ranges)]
+            remaining: 0,
             graph: PhantomData,
         })
     }
 
-    fn row(&self, node: i64, direction: Direction) -> Result<Row<'_>> {
+    #[inline]
+    fn row(
+        &self,
+        node: i64,
+        direction: Direction,
+    ) -> Result<(Option<Row<'_>>, sys::neug_edge_span)> {
         let direction = match direction {
             Direction::Outgoing => sys::NEUG_OUTGOING,
             Direction::Incoming => sys::NEUG_INCOMING,
         };
         let mut cursor = MaybeUninit::uninit();
+        #[cfg(neug_fast_rows)]
+        {
+            let mut complete = 0;
+            // SAFETY: on success C returns either a complete borrowed span
+            // (including empty rows) or an initialized cursor, never both.
+            let span = ffi::output(|out, error| unsafe {
+                sys::neug_graph_open_row(
+                    self.raw,
+                    node,
+                    direction as u8,
+                    out,
+                    cursor.as_mut_ptr(),
+                    &mut complete,
+                    error,
+                )
+            })?;
+            if complete != 0 {
+                return Ok((None, span));
+            }
+        }
+        #[cfg(not(neug_fast_rows))]
         // SAFETY: C initializes the opaque cursor and validates node membership.
         ffi::status(|error| unsafe {
             sys::neug_graph_edges(self.raw, node, direction as u8, cursor.as_mut_ptr(), error)
         })?;
-        Ok(Row {
-            cursor,
-            graph: PhantomData,
-        })
+        Ok((
+            Some(Row {
+                cursor,
+                graph: PhantomData,
+            }),
+            Default::default(),
+        ))
     }
 
     /// Read edges with their numeric weights. A NULL weight is an error.
+    #[inline]
     pub fn try_edges(&self, node: i64, direction: Direction) -> Result<Edges<'_>> {
-        let row = Some(self.row(node, direction)?);
         #[cfg(not(neug_edge_spans))]
-        let edges = Edges(row);
+        let edges = Edges(self.row(node, direction)?.0);
+        #[cfg(neug_edge_spans)]
+        let (row, span) = self.row(node, direction)?;
         #[cfg(neug_edge_spans)]
         let edges = Edges {
             row,
-            span: Default::default(),
+            span,
             index: 0,
             root: node,
             direction,
@@ -231,10 +271,12 @@ impl GraphView {
     }
 
     /// Read adjacent IDs directly from native CSR spans, including duplicates.
+    #[inline]
     pub fn try_neighbors(&self, node: i64, direction: Direction) -> Result<Neighbors<'_>> {
+        let (row, span) = self.row(node, direction)?;
         Ok(Neighbors {
-            row: Some(self.row(node, direction)?),
-            span: Default::default(),
+            row,
+            span: span.neighbors,
             index: 0,
         })
     }
@@ -243,6 +285,34 @@ impl GraphView {
 impl Iterator for Nodes<'_> {
     type Item = Result<i64>;
 
+    #[cfg(neug_node_ranges)]
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            let cursor = self.cursor.as_mut()?;
+            // SAFETY: the cursor borrows the live view. The range contains
+            // only consecutive, visible IDs within one vertex label.
+            let next = ffi::status(|error| unsafe {
+                sys::neug_graph_nodes_next_range(
+                    cursor,
+                    &mut self.next_id,
+                    &mut self.remaining,
+                    error,
+                )
+            });
+            if next.is_err() || self.remaining == 0 {
+                self.cursor = None;
+                self.remaining = 0;
+                return next.err().map(Err);
+            }
+        }
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        self.remaining -= 1;
+        Some(Ok(id))
+    }
+
+    #[cfg(not(neug_node_ranges))]
     fn next(&mut self) -> Option<Self::Item> {
         let cursor = self.cursor.as_mut()?;
         let mut present = 0;
@@ -290,13 +360,14 @@ impl Iterator for Edges<'_> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let row = self.row.as_mut()?;
         if self.index == self.span.neighbors.count {
+            let row = self.row.as_mut()?;
             // SAFETY: the cursor and span are borrowed from the same live view.
             let next = ffi::status(|error| unsafe {
                 sys::neug_graph_edges_next_span(row.cursor.as_mut_ptr(), &mut self.span, error)
             });
             if next.is_err() || self.span.neighbors.count == 0 {
+                self.index = self.span.neighbors.count;
                 self.row = None;
                 return next.err().map(Err);
             }
@@ -326,6 +397,7 @@ impl Iterator for Edges<'_> {
                     sys::NEUG_TYPE_FLOAT => ptr.cast::<f32>().read_unaligned() as f64,
                     sys::NEUG_TYPE_DOUBLE => ptr.cast::<f64>().read_unaligned(),
                     _ => {
+                        self.index = span.neighbors.count;
                         self.row = None;
                         return Some(Err(Error::InvalidResult("unexpected edge weight type")));
                     }
@@ -350,6 +422,7 @@ impl Iterator for Edges<'_> {
 impl Iterator for Neighbors<'_> {
     type Item = Result<i64>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.index == self.span.count {
             let row = self.row.as_mut()?;

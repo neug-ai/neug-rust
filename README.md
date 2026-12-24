@@ -149,6 +149,13 @@ let distances = conn.read_graph("roads", Some("cost"), |graph| {
   petgraph visit map allocates bitmap pages lazily for the first ID prefix
   it visits and uses a hash set for other prefixes. No node scan or ID
   remapping is needed.
+- With `neug_graph_open_row`, both neighbor and edge iterators can borrow
+  an entire visible row in one call, including empty rows. The C API checks
+  snapshot visibility before returning a span. When the row needs filtering,
+  multiple relations or detached weights, iteration starts with the regular
+  cursor. `neug_graph_nodes_next_range` batches consecutive visible IDs
+  within one label. Both capabilities are detected from the SDK header at
+  build time. The Rust API and callback lifetime stay the same.
 - With a header and library providing `neug_graph_edges_next_span`, the
   crate reads inline numeric weights directly from the same visible CSR
   runs. Detached properties are resolved individually. Older graph-read

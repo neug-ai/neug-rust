@@ -108,6 +108,7 @@ impl Visitable for GraphView {
 // petgraph cannot return cursor errors. End the iterator and propagate the first
 // error from read_graph, so the caller cannot receive a partial success.
 impl GraphView {
+    #[inline]
     fn record<T>(&self, result: Result<T>) -> Option<T> {
         result
             .map_err(|e| {
@@ -116,6 +117,7 @@ impl GraphView {
             .ok()
     }
 
+    #[inline]
     fn traverse<I>(&self, iter: Result<I>) -> Traverse<'_, I> {
         Traverse {
             graph: self,
@@ -132,6 +134,7 @@ pub struct Traverse<'g, I> {
 impl<I: Iterator<Item = Result<T>>, T> Iterator for Traverse<'_, I> {
     type Item = T;
 
+    #[inline]
     fn next(&mut self) -> Option<T> {
         self.graph.record(self.iter.as_mut()?.next()?)
     }
@@ -140,6 +143,7 @@ impl<I: Iterator<Item = Result<T>>, T> Iterator for Traverse<'_, I> {
 impl<'g> IntoNodeIdentifiers for &'g GraphView {
     type NodeIdentifiers = Traverse<'g, Nodes<'g>>;
 
+    #[inline]
     fn node_identifiers(self) -> Self::NodeIdentifiers {
         self.traverse(self.try_nodes())
     }
@@ -148,6 +152,7 @@ impl<'g> IntoNodeIdentifiers for &'g GraphView {
 impl<'g> IntoNeighbors for &'g GraphView {
     type Neighbors = Traverse<'g, Neighbors<'g>>;
 
+    #[inline]
     fn neighbors(self, node: i64) -> Self::Neighbors {
         self.traverse(self.try_neighbors(node, Direction::Outgoing))
     }
@@ -156,6 +161,7 @@ impl<'g> IntoNeighbors for &'g GraphView {
 impl IntoNeighborsDirected for &GraphView {
     type NeighborsDirected = Self::Neighbors;
 
+    #[inline]
     fn neighbors_directed(self, node: i64, dir: petgraph::Direction) -> Self::NeighborsDirected {
         let direction = match dir {
             petgraph::Outgoing => Direction::Outgoing,
@@ -191,6 +197,7 @@ pub struct Outgoing<'g>(std::iter::Enumerate<Traverse<'g, Edges<'g>>>);
 
 impl Iterator for Outgoing<'_> {
     type Item = PetEdge;
+    #[inline]
     fn next(&mut self) -> Option<PetEdge> {
         self.0.next().map(|(index, edge)| PetEdge(edge, index))
     }
@@ -199,6 +206,7 @@ impl Iterator for Outgoing<'_> {
 impl<'g> IntoEdges for &'g GraphView {
     type Edges = Outgoing<'g>;
 
+    #[inline]
     fn edges(self, node: i64) -> Self::Edges {
         Outgoing(
             self.traverse(self.try_edges(node, Direction::Outgoing))

@@ -387,6 +387,14 @@ unsafe extern "C" {
     ) -> neug_status;
 }
 unsafe extern "C" {
+    pub fn neug_graph_nodes_next_range(
+        cursor: *mut neug_node_cursor,
+        out_first: *mut i64,
+        out_count: *mut usize,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
     pub fn neug_graph_edges(
         graph: *const neug_graph_view,
         node: i64,
@@ -477,6 +485,17 @@ unsafe extern "C" {
     pub fn neug_graph_edges_next_span(
         cursor: *mut neug_edge_cursor,
         out_span: *mut neug_edge_span,
+        out_error: *mut *mut neug_error,
+    ) -> neug_status;
+}
+unsafe extern "C" {
+    pub fn neug_graph_open_row(
+        graph: *const neug_graph_view,
+        node: i64,
+        direction: u8,
+        out_span: *mut neug_edge_span,
+        out_cursor: *mut neug_edge_cursor,
+        out_complete: *mut u8,
         out_error: *mut *mut neug_error,
     ) -> neug_status;
 }
