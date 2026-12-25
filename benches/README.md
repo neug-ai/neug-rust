@@ -69,111 +69,113 @@ done
 
 ## Local results
 
-These measurements predate the compact row directory. They used the
-earlier paged cache. Run the command above to measure the current build.
+Measured on 2026-12-25 with an Apple M4 Pro (macOS 27.3 arm64),
+Rust 1.89.0, petgraph 0.8.3, [neug-rust `5c297c2`](https://github.com/neug-ai/neug-rust/commit/5c297c283960c3e37fbd84f6b951a0f746367219)
+and [NeuG Lite `2a228ec9`](https://github.com/alibaba/neug/commit/2a228ec90cda613cb1cef5d9dfc47d05427c73df)
+in Release mode. The default compact directory shares an 8 MiB budget
+between incoming and outgoing neighbors for each read callback.
 
-Apple M4 Pro, macOS 27.3 arm64, Rust 1.89.0, petgraph 0.8.3 and
-NeuG Lite Release `326b8bd4` with reusable rows. Warm serial
-reads. Each time is the median of five process medians with six samples
-per backend per process. Ratios divide unrounded NeuG time by the
-corresponding native time. A ratio below 1 means NeuG finished sooner.
-These runs exclude concurrent writes and cold starts.
+Each value is the median of five process medians. Each process ran all
+six backend orders, giving six timed samples per backend and operation.
+Ratios use the unrounded times. A ratio below 1 means NeuG finished
+sooner. These measurements cover warm serial traversals and exclude
+graph construction, opening a read, cold starts and concurrent writes.
+Short traversals varied across processes. On the 30,000-vertex small
+input, the five NeuG BFS medians ranged from 1.067 to 1.566 ms.
 
-For the large input, a separate diagnostic timed a new `read_graph` per
-sample on the same open database, including callback setup and teardown.
-The median of three process medians with eleven samples each was 16.896 ms
-for BFS and 19.388 ms for ten PageRank iterations. The first pass validates
-rows. Subsequent passes in a callback can reuse complete rows, which helps
-iterative workloads more than a single traversal. Filtered rows requiring
-multiple spans still use the cursor.
+For filtered inputs, the native graphs already contain only the selected
+vertices and edges. NeuG traverses the projection in place. Complete rows
+can be reused within the callback, while partial rows need cursor traversal.
+With both vertex and edge filters, ten PageRank iterations took 25.184 ms
+on the NeuG view and 0.536 ms on the prefiltered Csr.
 
 ### Small · 30,000 vertices · 299,848 edges
 
 | Operation | Csr (ms) | DiGraph (ms) | NeuG (ms) | NeuG / Csr | NeuG / DiGraph |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BFS | 0.565 | 1.419 | 1.371 | 2.43× | 0.97× |
-| DFS | 0.958 | 2.131 | 1.721 | 1.80× | 0.81× |
-| Dijkstra | 5.363 | 6.951 | 7.590 | 1.42× | 1.09× |
-| Kosaraju SCC | 2.010 | 6.107 | 3.311 | 1.65× | 0.54× |
-| Immediate dominators | 17.449 | 19.606 | 20.095 | 1.15× | 1.02× |
-| PageRank (10 iterations) | 2.401 | 3.493 | 3.883 | 1.62× | 1.11× |
-| Neighbor scan | 0.255 | 0.173 | 0.227 | 0.89× | 1.31× |
-| Weighted scan | 0.137 | 0.205 | 1.225 | 8.96× | 5.97× |
+| BFS | 0.573 | 1.246 | 1.321 | 2.30× | 1.06× |
+| DFS | 0.875 | 1.817 | 1.633 | 1.87× | 0.90× |
+| Dijkstra | 5.120 | 6.746 | 7.142 | 1.39× | 1.06× |
+| Kosaraju SCC | 1.979 | 6.051 | 3.373 | 1.70× | 0.56× |
+| Immediate dominators | 16.782 | 19.317 | 19.642 | 1.17× | 1.02× |
+| PageRank (10 iterations) | 2.365 | 3.489 | 4.324 | 1.83× | 1.24× |
+| Neighbor scan | 0.255 | 0.175 | 0.225 | 0.88× | 1.29× |
+| Weighted scan | 0.137 | 0.208 | 1.143 | 8.32× | 5.49× |
 
 ### Large · 120,000 vertices · 1,199,863 edges
 
 | Operation | Csr (ms) | DiGraph (ms) | NeuG (ms) | NeuG / Csr | NeuG / DiGraph |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BFS | 3.426 | 14.254 | 12.491 | 3.65× | 0.88× |
-| DFS | 4.541 | 13.294 | 10.530 | 2.32× | 0.79× |
-| Dijkstra | 26.119 | 38.203 | 37.846 | 1.45× | 0.99× |
-| Kosaraju SCC | 8.732 | 64.531 | 16.247 | 1.86× | 0.25× |
-| Immediate dominators | 117.412 | 136.591 | 147.947 | 1.26× | 1.08× |
-| PageRank (10 iterations) | 10.470 | 15.382 | 16.441 | 1.57× | 1.07× |
-| Neighbor scan | 1.025 | 0.712 | 0.956 | 0.93× | 1.34× |
-| Weighted scan | 0.535 | 0.819 | 4.884 | 9.13× | 5.96× |
+| BFS | 3.251 | 13.160 | 12.766 | 3.93× | 0.97× |
+| DFS | 4.449 | 12.863 | 10.759 | 2.42× | 0.84× |
+| Dijkstra | 26.152 | 37.332 | 37.720 | 1.44× | 1.01× |
+| Kosaraju SCC | 8.619 | 58.234 | 16.605 | 1.93× | 0.29× |
+| Immediate dominators | 109.887 | 131.683 | 140.823 | 1.28× | 1.07× |
+| PageRank (10 iterations) | 10.474 | 15.292 | 17.916 | 1.71× | 1.17× |
+| Neighbor scan | 1.027 | 0.710 | 0.918 | 0.89× | 1.29× |
+| Weighted scan | 0.539 | 0.811 | 4.531 | 8.41× | 5.59× |
 
 ### Higher degree · 30,000 vertices · 1,199,066 edges
 
 | Operation | Csr (ms) | DiGraph (ms) | NeuG (ms) | NeuG / Csr | NeuG / DiGraph |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BFS | 2.014 | 10.931 | 6.363 | 3.16× | 0.58× |
-| DFS | 2.237 | 6.668 | 4.404 | 1.97× | 0.66× |
-| Dijkstra | 9.913 | 17.432 | 16.531 | 1.67× | 0.95× |
-| Kosaraju SCC | 4.270 | 44.481 | 7.339 | 1.72× | 0.16× |
-| Immediate dominators | 53.339 | 60.357 | 66.168 | 1.24× | 1.10× |
-| PageRank (10 iterations) | 7.319 | 21.418 | 11.407 | 1.56× | 0.53× |
-| Neighbor scan | 0.438 | 1.452 | 0.808 | 1.84× | 0.56× |
-| Weighted scan | 0.407 | 1.710 | 3.117 | 7.65× | 1.82× |
+| BFS | 1.829 | 10.645 | 6.313 | 3.45× | 0.59× |
+| DFS | 2.253 | 6.493 | 4.574 | 2.03× | 0.70× |
+| Dijkstra | 9.843 | 17.300 | 16.316 | 1.66× | 0.94× |
+| Kosaraju SCC | 4.233 | 41.005 | 7.336 | 1.73× | 0.18× |
+| Immediate dominators | 52.354 | 60.614 | 64.489 | 1.23× | 1.06× |
+| PageRank (10 iterations) | 7.238 | 21.538 | 11.287 | 1.56× | 0.52× |
+| Neighbor scan | 0.437 | 1.448 | 0.691 | 1.58× | 0.48× |
+| Weighted scan | 0.403 | 1.702 | 2.875 | 7.13× | 1.69× |
 
 ### Vertex and edge filters · 12,000 vertices · 38,556 edges
 
 | Operation | Csr (ms) | DiGraph (ms) | NeuG (ms) | NeuG / Csr | NeuG / DiGraph |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BFS | 0.198 | 0.337 | 3.454 | 17.42× | 10.24× |
-| DFS | 0.195 | 0.312 | 2.817 | 14.47× | 9.03× |
-| Dijkstra | 1.102 | 1.276 | 4.634 | 4.20× | 3.63× |
-| Kosaraju SCC | 0.475 | 0.898 | 6.785 | 14.28× | 7.56× |
-| Immediate dominators | 3.222 | 3.371 | 10.269 | 3.19× | 3.05× |
-| PageRank (10 iterations) | 0.527 | 0.775 | 28.726 | 54.51× | 37.07× |
-| Neighbor scan | 0.074 | 0.111 | 2.415 | 32.82× | 21.85× |
-| Weighted scan | 0.088 | 0.109 | 2.638 | 29.85× | 24.11× |
+| BFS | 0.216 | 0.324 | 3.807 | 17.59× | 11.73× |
+| DFS | 0.191 | 0.298 | 2.567 | 13.44× | 8.61× |
+| Dijkstra | 1.092 | 1.195 | 3.851 | 3.53× | 3.22× |
+| Kosaraju SCC | 0.484 | 0.834 | 6.496 | 13.43× | 7.79× |
+| Immediate dominators | 3.112 | 3.335 | 9.211 | 2.96× | 2.76× |
+| PageRank (10 iterations) | 0.536 | 0.814 | 25.184 | 46.96× | 30.94× |
+| Neighbor scan | 0.074 | 0.110 | 2.212 | 30.00× | 20.04× |
+| Weighted scan | 0.087 | 0.109 | 2.204 | 25.19× | 20.21× |
 
 ### Vertex filter · 12,000 vertices · 64,862 edges
 
 | Operation | Csr (ms) | DiGraph (ms) | NeuG (ms) | NeuG / Csr | NeuG / DiGraph |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BFS | 0.197 | 0.315 | 3.001 | 15.26× | 9.52× |
-| DFS | 0.233 | 0.418 | 2.372 | 10.17× | 5.67× |
-| Dijkstra | 1.645 | 1.801 | 4.521 | 2.75× | 2.51× |
-| Kosaraju SCC | 0.601 | 1.254 | 6.455 | 10.75× | 5.15× |
-| Immediate dominators | 4.175 | 4.579 | 10.574 | 2.53× | 2.31× |
-| PageRank (10 iterations) | 0.636 | 1.043 | 26.979 | 42.41× | 25.86× |
-| Neighbor scan | 0.073 | 0.098 | 2.214 | 30.47× | 22.63× |
-| Weighted scan | 0.069 | 0.104 | 2.000 | 29.12× | 19.21× |
+| BFS | 0.187 | 0.281 | 2.131 | 11.42× | 7.59× |
+| DFS | 0.232 | 0.394 | 2.278 | 9.82× | 5.77× |
+| Dijkstra | 1.535 | 1.723 | 4.163 | 2.71× | 2.42× |
+| Kosaraju SCC | 0.584 | 1.137 | 5.339 | 9.15× | 4.70× |
+| Immediate dominators | 4.011 | 4.404 | 10.295 | 2.57× | 2.34× |
+| PageRank (10 iterations) | 0.698 | 1.038 | 23.928 | 34.28× | 23.05× |
+| Neighbor scan | 0.073 | 0.098 | 1.914 | 26.37× | 19.53× |
+| Weighted scan | 0.069 | 0.104 | 1.954 | 28.18× | 18.88× |
 
 ### Edge filter · 30,000 vertices · 179,804 edges
 
 | Operation | Csr (ms) | DiGraph (ms) | NeuG (ms) | NeuG / Csr | NeuG / DiGraph |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BFS | 0.648 | 1.217 | 5.630 | 8.69× | 4.63× |
-| DFS | 0.796 | 1.571 | 5.456 | 6.85× | 3.47× |
-| Dijkstra | 3.611 | 4.503 | 8.860 | 2.45× | 1.97× |
-| Kosaraju SCC | 1.747 | 3.955 | 11.037 | 6.32× | 2.79× |
-| Immediate dominators | 12.561 | 14.329 | 24.824 | 1.98× | 1.73× |
-| PageRank (10 iterations) | 2.533 | 4.647 | 48.779 | 19.26× | 10.50× |
-| Neighbor scan | 0.208 | 0.448 | 4.205 | 20.23× | 9.38× |
-| Weighted scan | 0.248 | 0.470 | 3.952 | 15.90× | 8.40× |
+| BFS | 0.630 | 1.232 | 5.147 | 8.17× | 4.18× |
+| DFS | 0.843 | 1.639 | 5.015 | 5.95× | 3.06× |
+| Dijkstra | 3.607 | 4.489 | 8.661 | 2.40× | 1.93× |
+| Kosaraju SCC | 1.714 | 3.874 | 9.970 | 5.82× | 2.57× |
+| Immediate dominators | 12.390 | 13.934 | 23.314 | 1.88× | 1.67× |
+| PageRank (10 iterations) | 2.485 | 4.766 | 43.974 | 17.70× | 9.23× |
+| Neighbor scan | 0.211 | 0.448 | 3.821 | 18.13× | 8.53× |
+| Weighted scan | 0.249 | 0.466 | 3.855 | 15.45× | 8.27× |
 
 ### OGBN-MAG subset · 218,871 vertices · 789,960 edges
 
 | Operation | Csr (ms) | DiGraph (ms) | NeuG (ms) | NeuG / Csr | NeuG / DiGraph |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BFS | 2.618 | 7.950 | 8.761 | 3.35× | 1.10× |
-| DFS | 2.867 | 7.662 | 7.451 | 2.60× | 0.97× |
-| Dijkstra | 10.097 | 14.603 | 20.657 | 2.05× | 1.41× |
-| Kosaraju SCC | 8.788 | 29.284 | 25.279 | 2.88× | 0.86× |
-| Immediate dominators | 90.809 | 100.421 | 103.812 | 1.14× | 1.03× |
-| PageRank (10 iterations) | 18.048 | 29.924 | 27.466 | 1.52× | 0.92× |
-| Neighbor scan | 1.217 | 2.299 | 1.930 | 1.59× | 0.84× |
-| Weighted scan | 1.614 | 2.439 | 7.810 | 4.84× | 3.20× |
+| BFS | 2.495 | 7.909 | 8.657 | 3.47× | 1.09× |
+| DFS | 2.828 | 7.500 | 7.519 | 2.66× | 1.00× |
+| Dijkstra | 9.222 | 13.947 | 20.253 | 2.20× | 1.45× |
+| Kosaraju SCC | 8.604 | 28.983 | 25.987 | 3.02× | 0.90× |
+| Immediate dominators | 88.699 | 99.385 | 102.053 | 1.15× | 1.03× |
+| PageRank (10 iterations) | 17.927 | 30.230 | 32.160 | 1.79× | 1.06× |
+| Neighbor scan | 1.213 | 2.294 | 2.379 | 1.96× | 1.04× |
+| Weighted scan | 1.612 | 2.414 | 6.865 | 4.26× | 2.84× |

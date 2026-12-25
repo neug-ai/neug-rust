@@ -193,8 +193,21 @@ the projection directly through `&GraphView`.
 cargo bench --locked --no-default-features --features petgraph --bench petgraph
 ```
 
-The [benchmark guide and local results](benches/README.md) cover six
-algorithms, neighbor and weighted scans, and filtered projections.
+On an Apple M4 Pro, the unfiltered synthetic graph with 30,000 vertices
+and 299,848 directed edges gave the following warm traversal times.
+NeuG used the default compact row directory within one open read.
+
+| Operation | Csr (ms) | DiGraph (ms) | NeuG (ms) | NeuG / Csr | NeuG / DiGraph |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BFS | 0.573 | 1.246 | 1.321 | 2.30× | 1.06× |
+| DFS | 0.875 | 1.817 | 1.633 | 1.87× | 0.90× |
+| Dijkstra | 5.120 | 6.746 | 7.142 | 1.39× | 1.06× |
+| PageRank (10 iterations) | 2.365 | 3.489 | 4.324 | 1.83× | 1.24× |
+
+Times are medians of five process medians with six samples per backend.
+The [full benchmark results](benches/README.md#local-results) cover seven
+inputs, six algorithms and two scans. On filtered inputs the native graphs
+are prefiltered, while NeuG traverses the projection directly.
 
 ## Development
 
