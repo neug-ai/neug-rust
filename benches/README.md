@@ -69,6 +69,9 @@ done
 
 ## Local results
 
+These measurements predate the compact row directory. They used the
+earlier paged cache. Run the command above to measure the current build.
+
 Apple M4 Pro, macOS 27.3 arm64, Rust 1.89.0, petgraph 0.8.3 and
 NeuG Lite Release `326b8bd4` with reusable rows. Warm serial
 reads. Each time is the median of five process medians with six samples

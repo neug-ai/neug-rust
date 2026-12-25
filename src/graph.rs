@@ -277,7 +277,8 @@ impl GraphView {
 
     /// Read adjacent IDs directly from native CSR spans, including duplicates.
     /// On supporting SDKs, repeated reads reuse complete row descriptors in
-    /// this callback. The page tables and descriptors share an 8 MiB limit.
+    /// this callback. Both directions share an 8 MiB budget for the page
+    /// table and descriptors. Cache misses still check native visibility.
     #[inline(always)]
     pub fn try_neighbors(&self, node: i64, direction: Direction) -> Result<Neighbors<'_>> {
         let open = || {
