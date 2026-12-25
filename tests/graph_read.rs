@@ -65,6 +65,10 @@ fn parameters_split_rows_and_filter_endpoints() -> Result<()> {
             sorted(g.try_nodes()?.collect::<Result<_>>()?),
             sorted(vec![a, b, c])
         );
+        // The middle outgoing edge is filtered out. Independent cursors must
+        // resume across that gap even if the same row is opened again.
+        let mut ids = g.try_neighbors(a, Outgoing)?;
+        assert_eq!(ids.next().transpose()?, Some(b));
         assert_eq!(
             g.try_neighbors(a, Outgoing)?.collect::<Result<Vec<_>>>()?,
             [b, b]
@@ -73,6 +77,9 @@ fn parameters_split_rows_and_filter_endpoints() -> Result<()> {
             g.try_neighbors(b, Incoming)?.collect::<Result<Vec<_>>>()?,
             [a, a]
         );
+        assert_eq!(ids.next().transpose()?, Some(b));
+        assert!(ids.next().is_none());
+        assert!(ids.next().is_none());
         let mut out = g.try_edges(a, Outgoing)?.collect::<Result<Vec<_>>>()?;
         let mut incoming = g.try_edges(b, Incoming)?.collect::<Result<Vec<_>>>()?;
         out.sort_by(|a, b| a.weight.total_cmp(&b.weight));

@@ -13,14 +13,14 @@ use std::{
 
 #[cfg(feature = "petgraph")]
 mod adapter;
-#[cfg(neug_reusable_rows)]
+#[cfg(neug_fast_rows)]
 mod rows;
 
 /// A view borrowed from [`Connection::read_graph`]. Node IDs match Cypher `id(n)`.
 /// Neither the graph nor its cursors can leave the callback or cross threads.
 pub struct GraphView {
     raw: *const sys::neug_graph_view,
-    #[cfg(neug_reusable_rows)]
+    #[cfg(neug_fast_rows)]
     rows: std::cell::RefCell<rows::Directory>,
     #[cfg(feature = "petgraph")]
     traversal_error: std::cell::RefCell<Option<Error>>,
@@ -49,7 +49,7 @@ where
     let outcome = panic::catch_unwind(AssertUnwindSafe(move || -> Result<T> {
         let view = GraphView {
             raw,
-            #[cfg(neug_reusable_rows)]
+            #[cfg(neug_fast_rows)]
             rows: Default::default(),
             #[cfg(feature = "petgraph")]
             traversal_error: Default::default(),
@@ -193,7 +193,6 @@ pub struct Edges<'g> {
 pub struct Neighbors<'g> {
     row: Option<Row<'g>>,
     span: sys::neug_neighbor_span,
-    index: usize,
 }
 
 impl GraphView {
@@ -281,30 +280,17 @@ impl GraphView {
     /// this callback. The page tables and descriptors share an 8 MiB limit.
     #[inline(always)]
     pub fn try_neighbors(&self, node: i64, direction: Direction) -> Result<Neighbors<'_>> {
-        #[cfg(neug_reusable_rows)]
-        if let Some(span) = self.rows.borrow().get(node, direction) {
-            return Ok(Neighbors {
-                row: None,
-                span,
-                index: 0,
-            });
-        }
-        self.open_neighbors(node, direction)
-    }
-
-    fn open_neighbors(&self, node: i64, direction: Direction) -> Result<Neighbors<'_>> {
-        let (row, span) = self.row(node, direction)?;
-        #[cfg(neug_reusable_rows)]
-        if row.is_none() {
-            self.rows
-                .borrow_mut()
-                .insert(node, direction, span.neighbors);
-        }
-        Ok(Neighbors {
-            row,
-            span: span.neighbors,
-            index: 0,
-        })
+        let open = || {
+            let (row, span) = self.row(node, direction)?;
+            Ok(Neighbors {
+                row,
+                span: span.neighbors,
+            })
+        };
+        #[cfg(neug_fast_rows)]
+        return self.rows.borrow_mut().get_or_open(node, direction, open);
+        #[cfg(not(neug_fast_rows))]
+        open()
     }
 }
 
@@ -445,36 +431,40 @@ impl Iterator for Edges<'_> {
     }
 }
 
+impl Row<'_> {
+    // Keep the current span local to the inlined loop. Only the native
+    // cursor is needed to fetch another run.
+    #[inline(never)]
+    fn refill(&mut self) -> Option<Result<sys::neug_neighbor_span>> {
+        // SAFETY: this cursor is exclusively borrowed from the live graph.
+        let next = ffi::output(|out, error| unsafe {
+            sys::neug_graph_neighbors_next_span(self.cursor.as_mut_ptr(), out, error)
+        });
+        match next {
+            Ok(span) if span.count != 0 => Some(Ok(span)),
+            other => other.err().map(Err),
+        }
+    }
+}
+
 impl Iterator for Neighbors<'_> {
     type Item = Result<i64>;
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        if self.index == self.span.count {
-            // Pass only a local cursor to C. Keeping the iterator itself
-            // unaliased lets the span loop stay in registers.
+        if self.span.count == 0 {
             let mut row = self.row.take()?;
-            // SAFETY: the cursor and returned span borrow the same live view.
-            let next = ffi::output(|out, error| unsafe {
-                sys::neug_graph_neighbors_next_span(row.cursor.as_mut_ptr(), out, error)
-            });
-            self.span = match next {
-                Ok(span) if span.count != 0 => span,
-                other => return other.err().map(Err),
+            self.span = match row.refill()? {
+                Ok(span) => span,
+                Err(error) => return Some(Err(error)),
             };
             self.row = Some(row);
-            self.index = 0;
         }
-        // SAFETY: the C contract guarantees four readable bytes at each stride
-        // below count. Padding and other CSR fields are never read or borrowed.
-        let local = unsafe {
-            self.span
-                .data
-                .add(self.index * self.span.stride)
-                .cast::<u32>()
-                .read_unaligned()
-        };
-        self.index += 1;
+        // SAFETY: a nonempty span guarantees four readable bytes here. Only
+        // advance the local descriptor, never read padding or the final pointer.
+        let local = unsafe { self.span.data.cast::<u32>().read_unaligned() };
+        self.span.data = self.span.data.wrapping_add(self.span.stride);
+        self.span.count -= 1;
         Some(Ok((self.span.id_prefix | u64::from(local)) as i64))
     }
 }

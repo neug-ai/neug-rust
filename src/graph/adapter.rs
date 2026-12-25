@@ -173,7 +173,7 @@ impl<'g> IntoNeighbors for &'g GraphView {
 impl IntoNeighborsDirected for &GraphView {
     type NeighborsDirected = Self::Neighbors;
 
-    #[inline]
+    #[inline(always)]
     fn neighbors_directed(self, node: i64, dir: petgraph::Direction) -> Self::NeighborsDirected {
         let direction = match dir {
             petgraph::Outgoing => Direction::Outgoing,

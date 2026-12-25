@@ -12,8 +12,8 @@ Use a [local Lite build](../README.md#use-petgraph) with the graph-read API
 from [NeuG #1329](https://github.com/alibaba/neug/pull/1329). For the row,
 range and weighted span paths measured below, use
 [NeuG #1333](https://github.com/alibaba/neug/pull/1333) or a build containing
-those changes. For reuse of complete neighbor rows the header must also
-define `NEUG_GRAPH_REUSABLE_ROWS`. Match the runtime library to the build headers.
+those changes. A complete span from `neug_graph_open_row` is reusable within
+the callback. Match the runtime library to the build headers.
 
 ```sh
 unset NEUG_C_API_DIR
@@ -70,7 +70,7 @@ done
 ## Local results
 
 Apple M4 Pro, macOS 27.3 arm64, Rust 1.89.0, petgraph 0.8.3 and
-NeuG Lite Release `326b8bd4` with `NEUG_GRAPH_REUSABLE_ROWS`. Warm serial
+NeuG Lite Release `326b8bd4` with reusable rows. Warm serial
 reads. Each time is the median of five process medians with six samples
 per backend per process. Ratios divide unrounded NeuG time by the
 corresponding native time. A ratio below 1 means NeuG finished sooner.
