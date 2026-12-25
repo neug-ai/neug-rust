@@ -18,20 +18,11 @@ pub(crate) fn input(bytes: &[u8]) -> sys::neug_string_view {
     }
 }
 
-#[inline]
 pub(crate) fn status(
     call: impl FnOnce(*mut *mut sys::neug_error) -> sys::neug_status,
 ) -> Result<()> {
     let mut error = ptr::null_mut();
     let status = call(&mut error);
-    if status == sys::NEUG_OK as i32 && error.is_null() {
-        return Ok(());
-    }
-    finish_status(status, error)
-}
-
-#[cold]
-fn finish_status(status: sys::neug_status, mut error: *mut sys::neug_error) -> Result<()> {
     let message = if error.is_null() {
         None
     } else {
@@ -55,7 +46,6 @@ fn finish_status(status: sys::neug_status, mut error: *mut sys::neug_error) -> R
     }
 }
 
-#[inline]
 pub(crate) fn output<T: Default>(
     call: impl FnOnce(*mut T, *mut *mut sys::neug_error) -> sys::neug_status,
 ) -> Result<T> {

@@ -13,12 +13,9 @@ publish = ["crates-io"]
 
 [features]
 default = ["download-lib"]
-graph-read = []
-petgraph = ["graph-read", "dep:petgraph"]
 download-lib = ["dep:flate2", "dep:sha2", "dep:tar", "dep:tempfile", "dep:ureq"]
 
 [dependencies]
-petgraph = { version = "0.8.3", optional = true, default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -31,15 +28,11 @@ tempfile = { version = "3", optional = true }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"], optional = true }
 
 [dev-dependencies]
+petgraph = { version = "0.8.3", default-features = false, features = ["std"] }
 tempfile = "3"
-
-[[example]]
-name = "petgraph"
-required-features = ["petgraph"]
 
 [[bench]]
 name = "petgraph"
-required-features = ["petgraph"]
 harness = false
 
 [package.metadata.docs.rs]
