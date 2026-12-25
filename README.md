@@ -118,23 +118,90 @@ fn main() -> Result<()> {
 
 ## Use petgraph
 
-The [petgraph example](examples/petgraph.rs) queries places and weighted roads
-from NeuG, loads them into a directed petgraph graph, and uses Dijkstra to find
-the cheapest routes from one place. It includes an isolated place so the output
-also shows an unreachable destination.
+### Traverse a projection in place
+
+The optional `petgraph` feature enables `graph-read` and implements petgraph
+0.8 traversal traits on `&GraphView`. It requires the C API introduced in
+[NeuG #1329](https://github.com/alibaba/neug/pull/1329). The published
+v0.4.1 SDK predates these symbols. For development, point `NEUG_BUILD_DIR`
+at a current Lite build and add its `src` directory to the runtime library
+search path. Leave `NEUG_C_API_DIR` unset when using a build tree.
+The optional weighted span, complete row and node range APIs are provided
+by [NeuG #1333](https://github.com/alibaba/neug/pull/1333). Rebuild the
+crate against the matching headers to enable them.
 
 ```sh
-cargo run --locked --example petgraph
+cargo run --locked --no-default-features --features petgraph --example petgraph
+cargo test --locked --no-default-features --features petgraph -- --test-threads=1
 ```
 
-The [benchmark guide](benches/README.md) shows how to run the NeuG CSR and
-native petgraph comparison with `cargo bench --locked --bench petgraph`.
+The [projection example](examples/petgraph.rs) runs BFS and
+Dijkstra in one synchronous read transaction. Use Cypher `id(n)` for the
+start node. IDs can be sparse and include the label. The projection in
+this example excludes negative costs because Dijkstra requires nonnegative weights.
+
+```rust
+use petgraph::{algo::dijkstra, visit::EdgeRef};
+
+let distances = conn.read_graph("roads", Some("cost"), |graph| {
+    Ok(dijkstra(graph, start, None, |edge| *edge.weight()))
+})?;
+```
+
+- BFS reads visible neighbor IDs directly from borrowed CSR spans. The
+  petgraph visit map allocates bitmap pages lazily for the first ID prefix
+  it visits and uses a hash set for other prefixes. No node scan or ID
+  remapping is needed.
+- With `neug_graph_open_row`, both neighbor and edge iterators can borrow
+  an entire visible row in one call, including empty rows. The C API checks
+  snapshot visibility before returning a span. When the row needs filtering,
+  multiple relations or detached weights, iteration starts with the regular
+  cursor. `neug_graph_nodes_next_range` batches consecutive visible IDs
+  within one label. Both capabilities are detected from the SDK header at
+  build time. The Rust API and callback lifetime stay the same.
+- With `neug_graph_open_row`, neighbor iterators reuse complete rows by
+  node ID and direction within one callback. Both directions share an
+  8 MiB budget for the page table and lazily allocated pages. Each 16-byte
+  entry holds a borrowed pointer, a count and a tag. Each page stores one
+  layout per direction. When two rows compete for a slot, the longer row
+  wins if its layout is compatible. Every miss goes through the native
+  visibility check. Partial rows keep their cursor. Edge data stays in NeuG.
+- With a header and library providing `neug_graph_edges_next_span`, the
+  crate reads inline numeric weights directly from the same visible CSR
+  runs. Detached properties are resolved individually. Older graph-read
+  SDKs automatically use the scalar edge cursor at build time. Always run
+  with the library matching the build headers. Each yielded edge owns its
+  `f64` weight. Pass `None` for unit weights. No second graph is built.
+- Use `read_graph_with(name, weight, &params, callback)` for parameterized
+  projections. Supply the values for each read. The `graph-read` feature
+  alone provides fallible `try_nodes`, `try_neighbors` and `try_edges`
+  iterators with incoming and outgoing traversal.
+- Views and cursors stay on the callback thread. Only owned results can
+  escape. A petgraph iterator stops on a native error and the enclosing read
+  returns that error. Check the read result before using algorithm output.
+- The callback occupies an idle connection for its duration. Embedded
+  read-write databases allow one connection. Finish the read before writing.
+  A subsequent read sees committed changes.
+
+### Benchmark against native petgraph
+
+Use the graph-read Lite build described above. Both native baselines
+(`Csr` and `DiGraph`) use the same input as NeuG. The NeuG algorithms visit
+the projection directly through `&GraphView`.
+
+```sh
+cargo bench --locked --no-default-features --features petgraph --bench petgraph
+```
+
+The [benchmark guide and local results](benches/README.md) cover six
+algorithms, neighbor and weighted scans, and filtered projections.
 
 ## Development
 
-Pull requests and pushes to `main` check formatting and types. They also run
-the integration tests, examples, and `cargo package` against the
-[pinned Linux x86-64 Lite SDK](.github/ci-sdk.json). Run Rust SDK CI from
+Pull requests and pushes to `main` type-check all features. They also run
+the default integration tests, basic example and `cargo package` against the
+[pinned Linux x86-64 Lite SDK](.github/ci-sdk.json) with default features.
+Run Rust SDK CI from
 Actions to repeat those checks manually. The core release workflow also tests
 Cargo's automatic download after it uploads the matching Lite SDK.
 

@@ -71,6 +71,9 @@ impl SdkTarget {
 }
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(neug_edge_spans)");
+    println!("cargo::rustc-check-cfg=cfg(neug_fast_rows)");
+    println!("cargo::rustc-check-cfg=cfg(neug_node_ranges)");
     println!("cargo::rerun-if-env-changed=DOCS_RS");
     println!("cargo::rerun-if-env-changed=NEUG_C_API_DIR");
     println!("cargo::rerun-if-env-changed=NEUG_BUILD_DIR");
@@ -191,6 +194,27 @@ fn validate_header(path: &Path) -> Result<(), Box<dyn Error>> {
     if !header.contains("neug_query_with_mode(") || !header.contains("neug_value_format_date(") {
         return Err(format!(
             "Expected the extended NeuG C API in {}. Use the Lite SDK for the crate release or a current Lite build.",
+            path.display()
+        )
+        .into());
+    }
+    // Older graph-read SDKs expose just the scalar weighted cursor.
+    if header.contains("neug_graph_edges_next_span(") {
+        println!("cargo::rustc-cfg=neug_edge_spans");
+        if header.contains("neug_graph_open_row(") {
+            println!("cargo::rustc-cfg=neug_fast_rows");
+        }
+    }
+    if header.contains("neug_graph_nodes_next_range(") {
+        println!("cargo::rustc-cfg=neug_node_ranges");
+    }
+    if cfg!(feature = "graph-read")
+        && (!header.contains("neug_connection_read_graph(")
+            || !header.contains("neug_graph_neighbors_next_span("))
+    {
+        return Err(format!(
+            "The graph-read feature requires a Lite SDK with projected graph cursors (NeuG #1329). \
+             Set NEUG_BUILD_DIR or NEUG_C_API_DIR to a compatible local build. Checked {}.",
             path.display()
         )
         .into());
