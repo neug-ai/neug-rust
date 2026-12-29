@@ -8,7 +8,7 @@ as the BFS queue, visit map and Dijkstra distance map.
 
 ## Run locally
 
-Use a [local Lite build](../README.md#use-petgraph) with the graph-read API
+Use a [local Lite build](../README.md#development) with the graph cursors
 from [NeuG #1329](https://github.com/alibaba/neug/pull/1329). For the row,
 range and weighted span paths measured below, use
 [NeuG #1333](https://github.com/alibaba/neug/pull/1333) or a build containing

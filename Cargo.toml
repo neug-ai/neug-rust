@@ -13,8 +13,7 @@ publish = ["crates-io"]
 
 [features]
 default = ["download-lib"]
-graph-read = []
-petgraph = ["graph-read", "dep:petgraph"]
+petgraph = ["dep:petgraph"]
 download-lib = ["dep:flate2", "dep:sha2", "dep:tar", "dep:tempfile", "dep:ureq"]
 
 [dependencies]

@@ -1,8 +1,6 @@
 // Copyright 2026 Alibaba Group Holding Limited.
 // SPDX-License-Identifier: Apache-2.0
 
-#![cfg(feature = "graph-read")]
-
 use neug::{
     Connection, Database, Error, NodeProjection, Params, RelationshipProjection, Result,
     StatusCode,
