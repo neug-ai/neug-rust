@@ -47,7 +47,7 @@ done
   result checks and output formatting are outside the timers. Each operation
   has one warmup. Later operations in the same read can reuse predicate
   masks and complete neighbor row descriptors. To measure the first
-  traversal separately, open a new `read_graph` callback per sample.
+  traversal separately, call `conn.graph(name).read(...)` once per sample.
 - BFS and DFS count visited nodes. Dijkstra computes all reachable distances.
   Kosaraju uses a second, transposed Csr because petgraph 0.8 supplies only
   outgoing neighbors on Csr. Immediate dominators use `simple_fast`. All

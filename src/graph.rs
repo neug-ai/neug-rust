@@ -16,7 +16,45 @@ mod adapter;
 #[cfg(neug_fast_rows)]
 mod rows;
 
-/// A view borrowed from [`Connection::read_graph`]. Node IDs match Cypher `id(n)`.
+/// Options for a single read of a named projection. Created by [`Connection::graph`].
+///
+/// The builder borrows the connection. Only [`read`](Self::read) opens a snapshot.
+#[must_use = "call .read(...) to traverse the projection"]
+pub struct GraphReadBuilder<'a, 'db> {
+    conn: &'a mut Connection<'db>,
+    name: &'a str,
+    weight: Option<&'a str>,
+    params: Option<&'a Params>,
+}
+
+impl<'a> GraphReadBuilder<'a, '_> {
+    /// Use a numeric property shared by all projected relationship types.
+    /// Omitting this option gives each edge weight 1.0.
+    pub fn weight(mut self, property: &'a str) -> Self {
+        self.weight = Some(property);
+        self
+    }
+
+    /// Supply the projection's predicate parameters for this read.
+    pub fn params(mut self, params: &'a Params) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    /// Run the callback synchronously in one read transaction on an idle connection.
+    /// The view and cursors expire on return. Errors from petgraph iterators are
+    /// reported here, and panics resume after native cleanup.
+    pub fn read<T>(self, run: impl FnOnce(&GraphView) -> Result<T>) -> Result<T> {
+        match self.params {
+            Some(params) => self
+                .conn
+                .read_graph_with(self.name, self.weight, params, run),
+            None => self.conn.read_graph(self.name, self.weight, run),
+        }
+    }
+}
+
+/// A view borrowed during [`GraphReadBuilder::read`]. Node IDs match Cypher `id(n)`.
 /// Neither the graph nor its cursors can leave the callback or cross threads.
 pub struct GraphView {
     raw: *const sys::neug_graph_view,
@@ -71,24 +109,50 @@ where
     status
 }
 
-impl Connection<'_> {
-    /// Borrow a named projection on an idle connection. Use `None` for unit
-    /// weights or select a numeric property shared by all projected relations.
-    /// A returned error aborts the read. Panics resume after native cleanup.
+impl<'db> Connection<'db> {
+    /// Configure a read of a named projection. The name, weight and parameters
+    /// are checked when [`GraphReadBuilder::read`] runs.
+    ///
+    /// ```no_run
+    /// # use neug::{Connection, Result, graph::Direction::Outgoing};
+    /// # fn costs(conn: &mut Connection<'_>, start: i64) -> Result<()> {
+    /// let total = conn.graph("roads").weight("cost").read(|graph| {
+    ///     let mut sum = 0.0;
+    ///     for edge in graph.try_edges(start, Outgoing)? {
+    ///         sum += edge?.weight;
+    ///     }
+    ///     Ok(sum)
+    /// })?;
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// ```compile_fail
     /// # use neug::{Connection, Result};
     /// fn escape(conn: &mut Connection<'_>) -> Result<neug::graph::Nodes<'static>> {
-    ///     conn.read_graph("roads", None, |graph| graph.try_nodes())
+    ///     conn.graph("roads").read(|graph| graph.try_nodes())
     /// }
     /// ```
     ///
     /// ```compile_fail
     /// # use neug::{Connection, Result};
     /// fn nested(conn: &mut Connection<'_>) -> Result<()> {
-    ///     conn.read_graph("roads", None, |_| conn.execute("CREATE (:Place {id: 1})"))
+    ///     conn.graph("roads").read(|_| conn.execute("CREATE (:Place {id: 1})"))
     /// }
     /// ```
+    pub fn graph<'a>(&'a mut self, name: &'a str) -> GraphReadBuilder<'a, 'db> {
+        GraphReadBuilder {
+            conn: self,
+            name,
+            weight: None,
+            params: None,
+        }
+    }
+
+    /// Borrow a named projection on an idle connection. Use `None` for unit
+    /// weights or select a numeric property shared by all projected relations.
+    /// A returned error aborts the read. Panics resume after native cleanup.
+    /// See [`Connection::graph`] for the builder form.
     pub fn read_graph<T>(
         &mut self,
         name: &str,

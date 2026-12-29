@@ -139,7 +139,7 @@ impl Bench {
         }
         // Check the projection without exporting its adjacency lists. Use a
         // separate read so verification cannot populate the timed read's masks.
-        conn.read_graph(projection, Some("cost"), |g| {
+        conn.graph(projection).weight("cost").read(|g| {
             let mut nodes = g.try_nodes()?;
             for u in 0..n as u32 {
                 let id = i64::from(u * step);
@@ -157,7 +157,7 @@ impl Bench {
             assert!(nodes.next().transpose()?.is_none());
             Ok(())
         })?;
-        conn.read_graph(projection, Some("cost"), |g| {
+        conn.graph(projection).weight("cost").read(|g| {
             self.algorithms(&csr, &rev, &graph, g, src, step);
             Ok(())
         })?;
