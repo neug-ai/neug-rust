@@ -23,10 +23,7 @@ Verify the checksum and extract the archive. Set `NEUG_C_API_DIR` to the
 extracted directory containing `manifest.json`, `include` and `lib`. A local
 SDK takes precedence over the automatic download.
 
-The published v0.4.0 Lite SDK predates C API functions required by this
-checkout. For Linux x86-64, use the [CI SDK snapshot](https://github.com/neug-ai/neug-nodejs/tree/ci-sdk)
-from a later core commit. For other targets or unreleased versions, use a
-compatible Lite build as described under Development.
+For a source checkout, see [Development](#development) to use a local Lite build.
 
 | Rust target | SDK archive suffix | Runtime library |
 | --- | --- | --- |
@@ -116,19 +113,42 @@ fn main() -> Result<()> {
 - `Connection::project_graph` defines a named Cypher projection. Query it
   with `USE NAMESPACE`.
 
+## Traverse a projection
+
+Graph reads are built into `neug`. Run `cargo add neug` to get started.
+The graph API also works with `default-features = false` and a local Lite SDK.
+Use `try_nodes`, `try_neighbors` and `try_edges` on the borrowed view to
+traverse a named projection. For example, given a `roads` projection and
+the internal ID of a starting place from Cypher `id(n)`, collect its neighbors.
+
+```rust
+use neug::{Result, graph::Direction::Outgoing};
+
+let neighbors = conn.read_graph("roads", None, |graph| {
+    graph
+        .try_neighbors(start, Outgoing)?
+        .collect::<Result<Vec<_>>>()
+})?;
+```
+
+Call `Connection::read_graph` on an idle connection. Use
+`read_graph_with(name, weight, &params, callback)` to supply predicate
+parameters on each read. Views and cursors stay on the callback thread.
+Return owned results and finish the read before writing. A subsequent
+read sees committed changes.
+
 ## Use petgraph
 
-### Traverse a projection in place
+Enable the optional `petgraph` feature to run petgraph 0.8 algorithms on
+`&GraphView`. Add `petgraph` directly to your application to import the algorithms.
 
-The optional `petgraph` feature enables `graph-read` and implements petgraph
-0.8 traversal traits on `&GraphView`. It requires the C API introduced in
-[NeuG #1329](https://github.com/alibaba/neug/pull/1329). The published
-v0.4.1 SDK predates these symbols. For development, point `NEUG_BUILD_DIR`
-at a current Lite build and add its `src` directory to the runtime library
-search path. Leave `NEUG_C_API_DIR` unset when using a build tree.
-The optional weighted span, complete row and node range APIs are provided
-by [NeuG #1333](https://github.com/alibaba/neug/pull/1333). Rebuild the
-crate against the matching headers to enable them.
+```sh
+cargo add neug --features petgraph
+cargo add petgraph@0.8.3
+```
+
+To run the example and tests from this repository with a local Lite build,
+follow [Development](#development) and run these commands.
 
 ```sh
 cargo run --locked --no-default-features --features petgraph --example petgraph
@@ -168,24 +188,16 @@ let distances = conn.read_graph("roads", Some("cost"), |graph| {
   visibility check. Partial rows keep their cursor. Edge data stays in NeuG.
 - With a header and library providing `neug_graph_edges_next_span`, the
   crate reads inline numeric weights directly from the same visible CSR
-  runs. Detached properties are resolved individually. Older graph-read
-  SDKs automatically use the scalar edge cursor at build time. Always run
+  runs. Detached properties are resolved individually. SDKs without weighted
+  spans use the scalar edge cursor. Always run
   with the library matching the build headers. Each yielded edge owns its
   `f64` weight. Pass `None` for unit weights. No second graph is built.
-- Use `read_graph_with(name, weight, &params, callback)` for parameterized
-  projections. Supply the values for each read. The `graph-read` feature
-  alone provides fallible `try_nodes`, `try_neighbors` and `try_edges`
-  iterators with incoming and outgoing traversal.
-- Views and cursors stay on the callback thread. Only owned results can
-  escape. A petgraph iterator stops on a native error and the enclosing read
+- A petgraph iterator stops on a native error and the enclosing read
   returns that error. Check the read result before using algorithm output.
-- The callback occupies an idle connection for its duration. Embedded
-  read-write databases allow one connection. Finish the read before writing.
-  A subsequent read sees committed changes.
 
 ### Benchmark against native petgraph
 
-Use the graph-read Lite build described above. Both native baselines
+Use the [local Lite build](#development). Both native baselines
 (`Csr` and `DiGraph`) use the same input as NeuG. The NeuG algorithms visit
 the projection directly through `&GraphView`.
 
@@ -211,15 +223,19 @@ are prefiltered, while NeuG traverses the projection directly.
 
 ## Development
 
-Pull requests and pushes to `main` type-check all features. They also run
-the default integration tests, basic example and `cargo package` against the
-[pinned Linux x86-64 Lite SDK](.github/ci-sdk.json) with default features.
-Run Rust SDK CI from
-Actions to repeat those checks manually. The core release workflow also tests
-Cargo's automatic download after it uploads the matching Lite SDK.
+The [CI workflow](.github/workflows/ci.yml) builds and caches a Lite SDK
+from a pinned core commit. It tests direct traversal with the default
+configuration and runs the petgraph tests and example separately.
+The release workflow tests Cargo's automatic download after it uploads
+the matching Lite SDK.
 
 The [NeuG core repository](https://github.com/alibaba/neug) also tests its
 Lite build against the Rust SDK main branch.
+
+This checkout requires the graph cursors added in
+[NeuG #1329](https://github.com/alibaba/neug/pull/1329). The 0.4.1 Lite SDK
+predates them. For weighted spans, complete rows and node ranges, use a
+build that includes [NeuG #1333](https://github.com/alibaba/neug/pull/1333).
 
 To test against an existing Lite build, set `NEUG_BUILD_DIR` to its CMake
 build directory, leave `NEUG_C_API_DIR` unset, and add the directory containing

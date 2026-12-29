@@ -7,6 +7,9 @@
 //! See the [Rust API guide](https://neug.io/docs/reference/rust_api/) for
 //! installation, database configuration, transactions, and query examples.
 //!
+//! [`Connection::read_graph`] traverses a named projection directly. Enable
+//! the optional `petgraph` feature to use petgraph algorithms on [`graph::GraphView`].
+//!
 //! A query result owns its native data and can outlive the connection and database.
 //! Rows, value references, and borrowed strings are valid while that result lives.
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -14,7 +17,6 @@
 mod database;
 mod error;
 mod ffi;
-#[cfg(feature = "graph-read")]
 pub mod graph;
 mod params;
 mod projection;
