@@ -35,6 +35,34 @@ fn roads(conn: &mut Connection<'_>) -> Result<[i64; 4]> {
 }
 
 #[test]
+fn graph_options_apply_to_one_read() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    let db = Database::temporary()?;
+    let mut conn = db.connect()?;
+    let [a, _, _, _] = roads(&mut conn)?;
+
+    let error = conn.graph("roads").weight("").read(|_| Ok(())).unwrap_err();
+    assert!(matches!(error, Error::InvalidInput(_)));
+    let cost = conn.graph("roads").weight("cost").read(|g| {
+        let mut sum = 0.0;
+        for edge in g.try_edges(a, Outgoing)? {
+            sum += edge?.weight;
+        }
+        Ok(sum)
+    })?;
+    assert_eq!(cost, 19.0);
+
+    conn.execute("CREATE (:Place {id:50})")?;
+    conn.graph("roads").read(|g| {
+        assert_eq!(g.try_nodes()?.collect::<Result<Vec<_>>>()?.len(), 5);
+        for edge in g.try_edges(a, Outgoing)? {
+            assert_eq!(edge?.weight, 1.0);
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn parameters_split_rows_and_filter_endpoints() -> Result<()> {
     let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
     let db = Database::temporary()?;
@@ -57,7 +85,7 @@ fn parameters_split_rows_and_filter_endpoints() -> Result<()> {
         }],
         &params,
     )?;
-    assert!(conn.read_graph("short", None, |_| Ok(())).is_err());
+    assert!(conn.graph("short").read(|_| Ok(())).is_err());
     conn.read_graph_with("short", Some("cost"), &params, |g| {
         assert_eq!(
             sorted(g.try_nodes()?.collect::<Result<_>>()?),
@@ -105,7 +133,13 @@ fn parameters_split_rows_and_filter_endpoints() -> Result<()> {
         Ok(())
     })?;
     params.insert("budget", 2);
-    conn.read_graph_with("short", None, &params, |g| {
+    let edge = conn
+        .graph("short")
+        .weight("cost")
+        .params(&params)
+        .read(|g| g.try_edges(a, Outgoing)?.next().transpose())?;
+    assert_eq!(edge.unwrap().weight, 2.0);
+    conn.graph("short").params(&params).read(|g| {
         let edges = g.try_edges(a, Outgoing)?.collect::<Result<Vec<_>>>()?;
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].weight, 1.0);
@@ -296,15 +330,14 @@ fn callback_cleanup_and_exclusive_connection() -> Result<()> {
         })
         .unwrap_err();
     assert_eq!(error.status_code(), Some(StatusCode::TYPE));
-    let result: Result<()> = conn.read_graph("roads", None, |_| {
+    let result: Result<()> = conn.graph("roads").read(|_| {
         assert!(db.connect().is_err());
         Err(Error::InvalidInput("cancelled"))
     });
     assert!(matches!(result, Err(Error::InvalidInput("cancelled"))));
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        conn.read_graph("roads", None, |_| -> Result<()> {
-            panic!("stop traversal")
-        })
+        conn.graph("roads")
+            .read(|_| -> Result<()> { panic!("stop traversal") })
     }))
     .unwrap_err();
     assert_eq!(panic.downcast_ref::<&str>(), Some(&"stop traversal"));
@@ -420,7 +453,7 @@ fn petgraph_algorithms_and_errors() -> Result<()> {
     let db = Database::temporary()?;
     let mut conn = db.connect()?;
     let [a, b, c, d] = roads(&mut conn)?;
-    let distances = conn.read_graph("roads", Some("cost"), |g| {
+    let distances = conn.graph("roads").weight("cost").read(|g| {
         assert_eq!(g.node_identifiers().count(), 4);
         let ids = g
             .edge_references()
@@ -442,7 +475,8 @@ fn petgraph_algorithms_and_errors() -> Result<()> {
     assert!(!distances.contains_key(&d));
     // An infallible petgraph iterator must not turn a native error into success.
     let err = conn
-        .read_graph("roads", None, |g| Ok(dijkstra(g, i64::MAX, None, |_| 1)))
+        .graph("roads")
+        .read(|g| Ok(dijkstra(g, i64::MAX, None, |_| 1)))
         .unwrap_err();
     assert_eq!(err.status_code(), Some(StatusCode::INDEX));
     Ok(())

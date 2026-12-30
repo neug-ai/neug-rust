@@ -23,7 +23,7 @@ fn main() -> Result<()> {
     let ids = conn.query("MATCH (p:Place) WHERE p.id IN [10, 30] RETURN id(p) ORDER BY p.id")?;
     let start: i64 = ids.row(0)?.get(0)?;
     let goal: i64 = ids.row(1)?.get(0)?;
-    let (visited, distances) = conn.read_graph("roads", Some("cost"), |graph| {
+    let (visited, distances) = conn.graph("roads").weight("cost").read(|graph| {
         let mut bfs = Bfs::new(graph, start);
         let mut visited = 0;
         while bfs.next(graph).is_some() {

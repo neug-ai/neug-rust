@@ -124,18 +124,18 @@ the internal ID of a starting place from Cypher `id(n)`, collect its neighbors.
 ```rust
 use neug::{Result, graph::Direction::Outgoing};
 
-let neighbors = conn.read_graph("roads", None, |graph| {
+let neighbors = conn.graph("roads").read(|graph| {
     graph
         .try_neighbors(start, Outgoing)?
         .collect::<Result<Vec<_>>>()
 })?;
 ```
 
-Call `Connection::read_graph` on an idle connection. Use
-`read_graph_with(name, weight, &params, callback)` to supply predicate
-parameters on each read. Views and cursors stay on the callback thread.
-Return owned results and finish the read before writing. A subsequent
-read sees committed changes.
+`conn.graph("roads")` borrows the connection. Add `.weight("cost")` for
+weighted edges (the default is 1.0) and `.params(&params)` to bind predicate
+parameters for this read. Only `.read(...)` opens a snapshot. Keep views
+and cursors inside the synchronous callback and return owned results.
+The connection is available again after the read returns.
 
 ## Use petgraph
 
@@ -163,7 +163,7 @@ this example excludes negative costs because Dijkstra requires nonnegative weigh
 ```rust
 use petgraph::{algo::dijkstra, visit::EdgeRef};
 
-let distances = conn.read_graph("roads", Some("cost"), |graph| {
+let distances = conn.graph("roads").weight("cost").read(|graph| {
     Ok(dijkstra(graph, start, None, |edge| *edge.weight()))
 })?;
 ```
