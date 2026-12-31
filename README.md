@@ -63,9 +63,10 @@ $env:PATH = "$env:NEUG_C_API_DIR\bin;$env:PATH"
 
 ### Native extensions
 
-Cargo links the Lite runtime only. The C ABI and the native extension
-ABI have independent version numbers. Leave
-`*.neug_extension` files out of your application package. Lite can use
+Cargo links the Lite runtime only. The full NeuG runtime stores external
+libraries under `extension/v<NeuG version>/<name>/`. This directory is
+unnecessary for Rust. Leave `*.neug_extension` files out of your application
+package and select the matching Lite C SDK. Lite can use
 features compiled into the runtime, but setting
 `DatabaseConfig::auto_load_extension` cannot enable external libraries.
 For example, `INSTALL parquet` and `LOAD parquet` return
