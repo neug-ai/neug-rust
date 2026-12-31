@@ -61,6 +61,16 @@ $env:NEUG_C_API_DIR = "C:\sdk\extracted-sdk"
 $env:PATH = "$env:NEUG_C_API_DIR\bin;$env:PATH"
 ```
 
+### Native extensions
+
+Cargo links the Lite runtime only. The C ABI and the native extension
+ABI have independent version numbers. Leave
+`*.neug_extension` files out of your application package. Lite can use
+features compiled into the runtime, but setting
+`DatabaseConfig::auto_load_extension` cannot enable external libraries.
+For example, `INSTALL parquet` and `LOAD parquet` return
+`StatusCode::NOT_SUPPORTED` on Lite.
+
 ## Query a database
 
 To use the published crate in an application, run `cargo add neug`.
