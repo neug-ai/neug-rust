@@ -40,6 +40,15 @@ impl SdkTarget {
             serde_json::from_str(&fs::read_to_string(&manifest_path)?).map_err(|error| {
                 format!("Invalid SDK manifest {}: {error}", manifest_path.display())
             })?;
+        if manifest["variant"] == "full" {
+            return Err(format!(
+                "{} describes the full SDK. Rust requires the Lite C SDK v{SDK_VERSION} for {}. \
+                 Native extension libraries are not used by Lite.",
+                manifest_path.display(),
+                self.platform
+            )
+            .into());
+        }
         if manifest["version"] != SDK_VERSION
             || manifest["platform"] != self.platform
             || manifest["variant"] != "lite"

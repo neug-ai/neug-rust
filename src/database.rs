@@ -40,6 +40,8 @@ pub struct DatabaseConfig<'a> {
     pub max_threads: u32,
     pub read_only: bool,
     pub checkpoint_on_close: bool,
+    /// Forward the C API flag at open. The Lite SDK cannot load external
+    /// libraries, even when this is enabled. Built-ins need no loading.
     pub auto_load_extension: bool,
     pub wal_sync_full: bool,
     pub buffer_strategy: BufferStrategy,

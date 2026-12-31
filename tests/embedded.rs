@@ -30,6 +30,30 @@ fn database_can_be_reopened_in_the_same_process() -> neug::Result<()> {
 }
 
 #[test]
+fn lite_does_not_load_external_extensions() -> neug::Result<()> {
+    let mut db = Database::temporary_with_config(&DatabaseConfig {
+        auto_load_extension: true,
+        ..DatabaseConfig::default()
+    })?;
+    let mut conn = db.connect()?;
+    for query in ["INSTALL parquet", "LOAD parquet"] {
+        let error = conn.execute(query).unwrap_err();
+        assert_eq!(
+            error.status_code(),
+            Some(StatusCode::NOT_SUPPORTED),
+            "{query}"
+        );
+    }
+    assert_eq!(
+        conn.query("RETURN CAST(42, 'INT64')")?
+            .row(0)?
+            .get::<i64>(0)?,
+        42
+    );
+    Ok(())
+}
+
+#[test]
 fn configured_database_and_query_modes() -> neug::Result<()> {
     neug::init_logging(false)?;
     let dir = tempfile::tempdir().unwrap();
