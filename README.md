@@ -197,6 +197,14 @@ let distances = conn.graph("roads").weight("cost").read(|graph| {
   layout per direction. When two rows compete for a slot, the longer row
   wins if its layout is compatible. Every miss goes through the native
   visibility check. Partial rows keep their cursor. Edge data stays in NeuG.
+- When the loaded SDK exports both `neug_graph_open_neighbor_window` and
+  `neug_graph_neighbors_next_window`, a neighbor iterator can read several
+  disjoint runs from one native call. NeuG checks visibility and selects
+  matching positions in the original CSR. Rust reads only those IDs, without
+  materializing a filtered graph. This works for vertex and relationship
+  predicates independently of the selected weight. The pair is detected once
+  at runtime. If either symbol is unavailable, iteration uses the existing
+  span API. Other SDK requirements, including the product version, still apply.
 - With a header and library providing `neug_graph_edges_next_span`, the
   crate reads inline numeric weights directly from the same visible CSR
   runs. Detached properties are resolved individually. SDKs without weighted
@@ -234,9 +242,10 @@ are prefiltered, while NeuG traverses the projection directly.
 
 ## Development
 
-The [CI workflow](.github/workflows/ci.yml) builds and caches a Lite SDK
-from a pinned core commit. It tests direct traversal with the default
-configuration and runs the petgraph tests and example separately.
+The [CI workflow](.github/workflows/ci.yml) tests two pinned Lite SDKs,
+one with contiguous spans and one with neighbor windows. Each job checks
+which path the loaded library selects, tests direct traversal with the
+default configuration and runs the petgraph tests and example separately.
 The release workflow tests Cargo's automatic download after it uploads
 the matching Lite SDK.
 

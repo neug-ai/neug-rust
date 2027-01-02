@@ -123,7 +123,7 @@ impl Page {
 }
 
 impl Directory {
-    #[inline]
+    #[inline(always)]
     pub(super) fn get_or_open<'g>(
         &mut self,
         id: i64,
@@ -131,8 +131,7 @@ impl Directory {
         open: impl FnOnce() -> crate::Result<Neighbors<'g>>,
     ) -> crate::Result<Neighbors<'g>> {
         let key = address(id, direction);
-        let page = self.pages.get_mut(key.page).and_then(Option::as_deref_mut);
-        if let Some(ref page) = page {
+        if let Some(page) = self.pages.get(key.page).and_then(Option::as_deref) {
             let entry = &page.slots[key.slot];
             let layout = &page.layouts[key.direction];
             if entry.tag == key.tag && layout.group == key.group {
@@ -147,6 +146,17 @@ impl Directory {
                 });
             }
         }
+        self.open_miss(key, open)
+    }
+
+    // Keep the cursor, the selection mask and cache population off the
+    // complete-row hit path. A miss is common for filtered projections.
+    #[inline(never)]
+    fn open_miss<'g>(
+        &mut self,
+        key: Address,
+        open: impl FnOnce() -> crate::Result<Neighbors<'g>>,
+    ) -> crate::Result<Neighbors<'g>> {
         let result = open()?;
         let span = result.span;
         if result.row.is_some() {
@@ -159,7 +169,7 @@ impl Directory {
         if count != 0 && stride == 0 {
             return Ok(result);
         }
-        let page = match page {
+        let page = match self.pages.get_mut(key.page).and_then(Option::as_deref_mut) {
             Some(page) => page,
             None => self.allocate(key.page),
         };
@@ -352,10 +362,13 @@ mod tests {
         let mut rows = Directory::default();
         let partial = || {
             Ok(Neighbors {
-                row: Some(crate::graph::Row {
-                    cursor: std::mem::MaybeUninit::uninit(),
-                    graph: std::marker::PhantomData,
-                }),
+                row: Some(
+                    crate::graph::Row {
+                        cursor: std::mem::MaybeUninit::uninit(),
+                        graph: std::marker::PhantomData,
+                    }
+                    .into(),
+                ),
                 span: Span::default(),
             })
         };

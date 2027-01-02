@@ -15,6 +15,8 @@ use std::{
 mod adapter;
 #[cfg(neug_fast_rows)]
 mod rows;
+mod windows;
+use windows::NeighborRow;
 
 /// Options for a single read of a named projection. Created by [`Connection::graph`].
 ///
@@ -255,7 +257,7 @@ pub struct Edges<'g> {
 
 /// A cursor over borrowed runs of visible CSR neighbors, skipping edge weights.
 pub struct Neighbors<'g> {
-    row: Option<Row<'g>>,
+    row: Option<NeighborRow<'g>>,
     span: sys::neug_neighbor_span,
 }
 
@@ -343,15 +345,11 @@ impl GraphView {
     /// On supporting SDKs, repeated reads reuse complete row descriptors in
     /// this callback. Both directions share an 8 MiB budget for the page
     /// table and descriptors. Cache misses still check native visibility.
+    /// Native neighbor windows can describe additional visible runs with
+    /// a bit mask. Older SDKs continue returning one span at a time.
     #[inline(always)]
     pub fn try_neighbors(&self, node: i64, direction: Direction) -> Result<Neighbors<'_>> {
-        let open = || {
-            let (row, span) = self.row(node, direction)?;
-            Ok(Neighbors {
-                row,
-                span: span.neighbors,
-            })
-        };
+        let open = || windows::open(self, node, direction);
         #[cfg(neug_fast_rows)]
         return self.rows.borrow_mut().get_or_open(node, direction, open);
         #[cfg(not(neug_fast_rows))]
@@ -496,22 +494,6 @@ impl Iterator for Edges<'_> {
     }
 }
 
-impl Row<'_> {
-    // Keep the current span local to the inlined loop. Only the native
-    // cursor is needed to fetch another run.
-    #[inline(never)]
-    fn refill(&mut self) -> Option<Result<sys::neug_neighbor_span>> {
-        // SAFETY: this cursor is exclusively borrowed from the live graph.
-        let next = ffi::output(|out, error| unsafe {
-            sys::neug_graph_neighbors_next_span(self.cursor.as_mut_ptr(), out, error)
-        });
-        match next {
-            Ok(span) if span.count != 0 => Some(Ok(span)),
-            other => other.err().map(Err),
-        }
-    }
-}
-
 impl Iterator for Neighbors<'_> {
     type Item = Result<i64>;
 
@@ -519,7 +501,8 @@ impl Iterator for Neighbors<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         if self.span.count == 0 {
             let mut row = self.row.take()?;
-            self.span = match row.refill()? {
+            let next = row.next_span(self.span)?;
+            self.span = match next {
                 Ok(span) => span,
                 Err(error) => return Some(Err(error)),
             };

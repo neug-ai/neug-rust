@@ -35,11 +35,22 @@ jobs:
           cargo "+$RUST_TOOLCHAIN" check --locked --all-features --lib --examples --benches --test graph_read
 
   test-native:
-    name: Test Rust with the pinned Lite SDK
+    name: Test Rust with the ${{ matrix.sdk }} Lite SDK
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: span
+            commit: 544fdad4220261957837aae7593d5819dd45610a
+            windows: 'false'
+          - sdk: window
+            commit: 0333418d7b1c1bb3bc600ac23d5a82fff3535b67
+            windows: 'true'
     env:
-      CORE_COMMIT: 544fdad4220261957837aae7593d5819dd45610a
+      CORE_COMMIT: ${{ matrix.commit }}
+      NEUG_TEST_NEIGHBOR_WINDOWS: ${{ matrix.windows }}
     steps:
       - uses: actions/checkout@v4
         with:
