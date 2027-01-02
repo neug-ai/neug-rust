@@ -46,7 +46,7 @@ jobs:
             commit: 544fdad4220261957837aae7593d5819dd45610a
             windows: 'false'
           - sdk: window
-            commit: 0333418d7b1c1bb3bc600ac23d5a82fff3535b67
+            commit: 0ba08b1e3d7225a11c3a650539d750d641efc19f
             windows: 'true'
     env:
       CORE_COMMIT: ${{ matrix.commit }}
@@ -106,3 +106,15 @@ jobs:
           cargo "+$RUST_TOOLCHAIN" run --locked --example basic
           cargo "+$RUST_TOOLCHAIN" run --locked --features petgraph --example petgraph
           cargo "+$RUST_TOOLCHAIN" package --locked --allow-dirty
+
+  # Keep the required check name stable as the SDK matrix changes.
+  test-native-required:
+    name: Test Rust with the pinned Lite SDK
+    needs: test-native
+    if: ${{ always() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require all SDK tests to pass
+        env:
+          RESULT: ${{ needs.test-native.result }}
+        run: test "$RESULT" = success
