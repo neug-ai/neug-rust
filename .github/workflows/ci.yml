@@ -35,11 +35,22 @@ jobs:
           cargo "+$RUST_TOOLCHAIN" check --locked --all-features --lib --examples --benches --test graph_read
 
   test-native:
-    name: Test Rust with the pinned Lite SDK
+    name: Test Rust with the ${{ matrix.sdk }} Lite SDK
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: span
+            commit: 544fdad4220261957837aae7593d5819dd45610a
+            windows: 'false'
+          - sdk: window
+            commit: 0ba08b1e3d7225a11c3a650539d750d641efc19f
+            windows: 'true'
     env:
-      CORE_COMMIT: 544fdad4220261957837aae7593d5819dd45610a
+      CORE_COMMIT: ${{ matrix.commit }}
+      NEUG_TEST_NEIGHBOR_WINDOWS: ${{ matrix.windows }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,3 +106,15 @@ jobs:
           cargo "+$RUST_TOOLCHAIN" run --locked --example basic
           cargo "+$RUST_TOOLCHAIN" run --locked --features petgraph --example petgraph
           cargo "+$RUST_TOOLCHAIN" package --locked --allow-dirty
+
+  # Keep the required check name stable as the SDK matrix changes.
+  test-native-required:
+    name: Test Rust with the pinned Lite SDK
+    needs: test-native
+    if: ${{ always() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require all SDK tests to pass
+        env:
+          RESULT: ${{ needs.test-native.result }}
+        run: test "$RESULT" = success

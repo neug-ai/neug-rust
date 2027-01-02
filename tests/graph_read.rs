@@ -481,3 +481,185 @@ fn petgraph_algorithms_and_errors() -> Result<()> {
     assert_eq!(err.status_code(), Some(StatusCode::INDEX));
     Ok(())
 }
+
+#[test]
+fn fragmented_interleaved_and_early_exit() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    let db = Database::temporary()?;
+    let mut conn = db.connect()?;
+    conn.execute("CREATE NODE TABLE V(id INT64, PRIMARY KEY(id))")?;
+    conn.execute("CREATE REL TABLE L(FROM V TO V, cost INT64)")?;
+    conn.execute("CREATE (:V {id:0}), (:V {id:1}), (:V {id:2}), (:V {id:3})")?;
+    for i in 0..196 {
+        let v = if (i % 5 == 1 || i % 64 == 63) && i != 64 {
+            3
+        } else {
+            1 + i % 2
+        };
+        conn.execute(&format!("MATCH (u:V {{id:0}}),(v:V {{id:{v}}}) CREATE (u)-[:L {{cost:{i}}}]->(v),(v)-[:L {{cost:{i}}}]->(u)"))?;
+    }
+    conn.execute("CALL project_graph('both',{'V':'n.id < 3'},{'[V,L,V]':'r.cost >= 0'})")?;
+    conn.execute("CALL project_graph('vertex',{'V':'n.id < 3'},['[V,L,V]'])")?;
+    conn.execute("CALL project_graph('empty', ['V'],{'[V,L,V]':'r.cost < 0'})")?;
+    conn.execute("CALL project_graph('allpass', ['V'],{'[V,L,V]':'r.cost >= 0'})")?;
+    conn.execute("CALL project_graph('tail', ['V'],{'[V,L,V]':'r.cost >= 130'})")?;
+    let root: i64 = conn
+        .query("MATCH (u:V {id:0}) RETURN id(u)")?
+        .row(0)?
+        .get(0)?;
+    for deleted in [false, true] {
+        if deleted {
+            conn.execute("MATCH ()-[e:L]->() WHERE e.cost = 65 DELETE e")?;
+        }
+        for p in ["both", "vertex", "empty", "allpass", "tail"] {
+            conn.graph(p).weight("cost").read(|g| {
+                for dir in [Incoming, Outgoing] {
+                    let mut first = g.try_neighbors(root, dir)?;
+                    let saved = first.next().transpose()?;
+                    let expected: Vec<_> = g
+                        .try_edges(root, dir)?
+                        .map(|e| e.map(|e| if dir == Incoming { e.source } else { e.target }))
+                        .collect::<Result<_>>()?;
+                    assert_eq!(saved, expected.first().copied());
+                    let len = match p {
+                        "empty" => 0,
+                        "tail" => 66,
+                        "allpass" => 196 - deleted as usize,
+                        _ => (0..196)
+                            .filter(|i| i % 5 != 1 && i % 64 != 63 && (!deleted || *i != 65))
+                            .count(),
+                    };
+                    assert_eq!(expected.len(), len);
+                    for _ in 0..5 {
+                        let mut a = g.try_neighbors(root, dir)?;
+                        for e in &expected {
+                            assert_eq!(a.next().transpose()?, Some(*e));
+                        }
+                        assert!(a.next().is_none() && a.next().is_none());
+                        assert_eq!(
+                            g.try_neighbors(root, dir)?
+                                .take(2)
+                                .collect::<Result<Vec<_>>>()?,
+                            expected[..len.min(2)]
+                        );
+                    }
+                    assert_eq!(first.collect::<Result<Vec<_>>>()?, expected[len.min(1)..]);
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn node_ranges_restart_after_unknowns_and_holes() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    let db = Database::temporary()?;
+    let mut conn = db.connect()?;
+    conn.execute("CREATE NODE TABLE V(id INT64, keep BOOL, PRIMARY KEY(id))")?;
+    conn.execute("CREATE REL TABLE L(FROM V TO V, cost INT64)")?;
+    for i in 0..193 {
+        let keep = i < 64 || (i >= 128 && (i % 4 == 0 || i == 191));
+        conn.execute(&format!("CREATE (:V {{id:{i},keep:{keep}}})"))?;
+    }
+    conn.execute("CALL project_graph('pick',{'V':'n.keep'},['[V,L,V]'])")?;
+    for deleted in [false, true] {
+        if deleted {
+            conn.execute("MATCH (n:V) WHERE n.id=20 OR n.id=128 DELETE n")?;
+        }
+        let expected = (0..193)
+            .filter(|i| {
+                (*i < 64 || (*i >= 128 && (*i % 4 == 0 || *i == 191)))
+                    && (!deleted || (*i != 20 && *i != 128))
+            })
+            .collect::<Vec<i64>>();
+        conn.graph("pick").read(|g| {
+            let mut partial = g.try_nodes()?;
+            for id in &expected[..11] {
+                assert_eq!(partial.next().transpose()?, Some(*id));
+            }
+            for _ in 0..5 {
+                let mut all = g.try_nodes()?;
+                assert_eq!(all.by_ref().collect::<Result<Vec<_>>>()?, expected);
+                assert!(all.next().is_none());
+            }
+            assert_eq!(partial.collect::<Result<Vec<_>>>()?, expected[11..]);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn windows_filter_non_weight_properties_with_changing_parameters() -> Result<()> {
+    let _guard = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    let db = Database::temporary()?;
+    let mut conn = db.connect()?;
+    conn.execute("CREATE NODE TABLE Stop(id INT64, active BOOL, PRIMARY KEY(id))")?;
+    conn.execute("CREATE REL TABLE Way(FROM Stop TO Stop, cost DOUBLE, season INT64, open BOOL)")?;
+    conn.execute("CREATE (:Stop {id:0, active:true}), (:Stop {id:1, active:true}), (:Stop {id:2, active:false}), (:Stop {id:3, active:true})")?;
+    let ids = conn.query("MATCH (v:Stop) RETURN id(v) ORDER BY v.id")?;
+    let key = (0..4)
+        .map(|i| ids.row(i)?.get::<i64>(0))
+        .collect::<Result<Vec<_>>>()?;
+    for i in 0..145 {
+        let dst = i % 3 + 1;
+        conn.execute(&format!("MATCH (s:Stop {{id:0}}),(d:Stop {{id:{dst}}}) CREATE (s)-[:Way {{cost:{i}.5, season:{}, open:{}}}]->(d)",i%7,i%5!=0))?;
+    }
+    let mut params = Params::new();
+    params.insert("after", 1);
+    conn.project_graph_with(
+        "available",
+        &[NodeProjection {
+            label: "Stop",
+            predicate: "n.active",
+        }],
+        &[RelationshipProjection {
+            source: "Stop",
+            label: "Way",
+            target: "Stop",
+            predicate: "r.open AND r.season >= $after",
+        }],
+        &params,
+    )?;
+    for after in [1, 6, 0, 9, 3] {
+        params.insert("after", after);
+        let want: Vec<_> = (0..145)
+            .filter(|i| i % 3 != 1 && i % 5 != 0 && i % 7 >= after)
+            .collect();
+        for weighted in [true, false] {
+            let req = conn.graph("available").params(&params);
+            let req = if weighted { req.weight("cost") } else { req };
+            req.read(|g| {
+                for _ in 0..5 {
+                    let actual = g
+                        .try_neighbors(key[0], Outgoing)?
+                        .collect::<Result<Vec<_>>>()?;
+                    assert_eq!(
+                        actual,
+                        want.iter()
+                            .map(|i| key[(i % 3 + 1) as usize])
+                            .collect::<Vec<_>>()
+                    );
+                    let edges = g.try_edges(key[0], Outgoing)?.collect::<Result<Vec<_>>>()?;
+                    assert_eq!(edges.len(), want.len());
+                    for (e, i) in edges.iter().zip(&want) {
+                        assert_eq!((e.source, e.target), (key[0], key[(i % 3 + 1) as usize]));
+                        assert_eq!(e.weight, if weighted { f64::from(*i) + 0.5 } else { 1.0 });
+                    }
+                    assert!(g.try_neighbors(key[2], Incoming).is_err());
+                    for v in [1, 3] {
+                        let count = want.iter().filter(|&&i| i % 3 + 1 == v).count();
+                        let incoming = g
+                            .try_neighbors(key[v as usize], Incoming)?
+                            .collect::<Result<Vec<_>>>()?;
+                        assert_eq!(incoming, vec![key[0]; count]);
+                    }
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
